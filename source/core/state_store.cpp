@@ -1,0 +1,429 @@
+#include "core/state_store.hpp"
+
+#include "core/json.hpp"
+#include "core/path_utils.hpp"
+
+namespace nshb::core {
+
+namespace {
+
+JsonValue transaction_to_json(const TransactionRecord& t) {
+    JsonValue obj = JsonValue::make_object();
+    obj.set("schema_version", t.schema_version);
+    obj.set("transaction_id", t.transaction_id);
+    obj.set("kind", to_string(t.kind));
+    obj.set("app_id", t.app_id);
+    obj.set("variant", t.variant);
+    obj.set("target_path", t.target_path);
+    obj.set("old_version", t.old_version);
+    obj.set("new_version", t.new_version);
+    obj.set("old_sha256", t.old_sha256);
+    obj.set("new_sha256", t.new_sha256);
+    obj.set("release_id", static_cast<int64_t>(t.release_id));
+    obj.set("asset_id", static_cast<int64_t>(t.asset_id));
+    obj.set("staged_path", t.staged_path);
+    obj.set("recovery_old_path", t.recovery_old_path);
+    obj.set("backup_path", t.backup_path);
+    obj.set("phase", to_string(t.phase));
+    obj.set("outcome", t.outcome);
+    obj.set("error_detail", t.error_detail);
+    obj.set("started_at_epoch", t.started_at_epoch);
+    obj.set("updated_at_epoch", t.updated_at_epoch);
+    return obj;
+}
+
+bool json_to_transaction(const JsonValue& obj, TransactionRecord& out) {
+    if (!obj.is_object()) return false;
+    const auto* sv = obj.get("schema_version");
+    if (!sv || !sv->is_int() || sv->as_int() != kCurrentSchemaVersion) return false;
+    const auto* txid = obj.get("transaction_id");
+    const auto* target = obj.get("target_path");
+    if (!txid || !txid->is_string() || txid->as_string().empty()) return false;
+    if (!target || !target->is_string() || target->as_string().empty()) return false;
+
+    out = TransactionRecord{};
+    out.schema_version = static_cast<int>(sv->as_int());
+    out.transaction_id = txid->as_string();
+    out.kind = parse_transaction_kind(obj.get("kind") ? obj.get("kind")->as_string_or("update") : "update");
+    out.app_id = obj.get("app_id") ? obj.get("app_id")->as_string_or("") : "";
+    out.variant = obj.get("variant") ? obj.get("variant")->as_string_or("") : "";
+    out.target_path = target->as_string();
+    out.old_version = obj.get("old_version") ? obj.get("old_version")->as_string_or("") : "";
+    out.new_version = obj.get("new_version") ? obj.get("new_version")->as_string_or("") : "";
+    out.old_sha256 = obj.get("old_sha256") ? obj.get("old_sha256")->as_string_or("") : "";
+    out.new_sha256 = obj.get("new_sha256") ? obj.get("new_sha256")->as_string_or("") : "";
+    out.release_id = obj.get("release_id") ? obj.get("release_id")->as_uint(0) : 0;
+    out.asset_id = obj.get("asset_id") ? obj.get("asset_id")->as_uint(0) : 0;
+    out.staged_path = obj.get("staged_path") ? obj.get("staged_path")->as_string_or("") : "";
+    out.recovery_old_path = obj.get("recovery_old_path") ? obj.get("recovery_old_path")->as_string_or("") : "";
+    out.backup_path = obj.get("backup_path") ? obj.get("backup_path")->as_string_or("") : "";
+    out.phase = parse_transaction_phase(obj.get("phase") ? obj.get("phase")->as_string_or("none") : "none");
+    out.outcome = obj.get("outcome") ? obj.get("outcome")->as_string_or("") : "";
+    out.error_detail = obj.get("error_detail") ? obj.get("error_detail")->as_string_or("") : "";
+    out.started_at_epoch = obj.get("started_at_epoch") ? obj.get("started_at_epoch")->as_int(0) : 0;
+    out.updated_at_epoch = obj.get("updated_at_epoch") ? obj.get("updated_at_epoch")->as_int(0) : 0;
+    return true;
+}
+
+} // namespace
+
+StatePaths StatePaths::from_data_root(const std::string& data_root) {
+    StatePaths p;
+    p.root_dir = normalize_slashes(data_root);
+    p.settings_file = path_join(p.root_dir, "settings.json");
+    p.cache_file = path_join(p.root_dir, "cache.json");
+    p.history_file = path_join(p.root_dir, "history.json");
+    p.journal_file = path_join(p.root_dir, "journal.json");
+    p.backups_dir = path_join(p.root_dir, "backups");
+    p.backups_index = path_join(p.backups_dir, "index.json");
+    p.staging_dir = path_join(p.root_dir, "staging");
+    p.corrupt_dir = path_join(p.root_dir, "corrupt");
+    return p;
+}
+
+StateStore::StateStore(platform::IFileSystem& fs,
+                       const platform::IClock& clock,
+                       const std::string& data_root)
+    : fs_(fs), clock_(clock), paths_(StatePaths::from_data_root(data_root)) {}
+
+platform::FsStatus StateStore::ensure_directories() {
+    auto st = fs_.create_directories(paths_.root_dir);
+    if (!st.ok) return st;
+    st = fs_.create_directories(paths_.backups_dir);
+    if (!st.ok) return st;
+    st = fs_.create_directories(paths_.staging_dir);
+    if (!st.ok) return st;
+    return fs_.create_directories(paths_.corrupt_dir);
+}
+
+std::string StateStore::preserve_corrupt_file(const std::string& file_path, const std::string& tag) {
+    if (!fs_.exists(file_path)) return "";
+    fs_.create_directories(paths_.corrupt_dir);
+    std::string dst = path_join(paths_.corrupt_dir,
+                                tag + "_" + std::to_string(clock_.now_epoch_seconds()) + ".json.corrupt");
+    auto st = fs_.rename_file(file_path, dst);
+    if (!st.ok) {
+        // Fallback: copy so original is still preserved
+        if (fs_.copy_file_sync(file_path, dst).ok) {
+            return dst;
+        }
+        return file_path;
+    }
+    return dst;
+}
+
+UserSettings StateStore::load_settings(std::vector<std::string>* warnings) {
+    UserSettings def;
+    if (!fs_.exists(paths_.settings_file)) return def;
+
+    std::string raw;
+    auto st = fs_.read_all(paths_.settings_file, raw);
+    if (!st.ok) {
+        if (warnings) warnings->push_back("Failed to read settings.json: " + st.error);
+        return def;
+    }
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object() ||
+        !parsed.value.get("schema_version") ||
+        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
+        std::string saved = preserve_corrupt_file(paths_.settings_file, "settings");
+        if (warnings) warnings->push_back("Preserved unreadable settings.json to " + saved);
+        return def;
+    }
+
+    const auto& obj = parsed.value;
+    if (const auto* cl = obj.get("cache_lifetime_seconds"); cl && cl->is_int() && cl->as_int() >= 300) {
+        def.cache_lifetime_seconds = cl->as_int();
+    }
+    if (const auto* ap = obj.get("allow_pilot_updates"); ap && ap->is_bool()) {
+        def.allow_pilot_updates = ap->as_bool();
+    }
+    if (const auto* ig = obj.get("ignored_app_ids"); ig && ig->is_array()) {
+        for (const auto& item : ig->as_array()) {
+            if (item.is_string() && !item.as_string().empty()) {
+                def.ignored_app_ids.push_back(item.as_string());
+            }
+        }
+    }
+    if (const auto* sk = obj.get("skipped_releases"); sk && sk->is_object()) {
+        for (const auto& kv : sk->as_object()) {
+            if (kv.second.is_string() && !kv.second.as_string().empty()) {
+                def.skipped_releases[kv.first] = kv.second.as_string();
+            }
+        }
+    }
+    return def;
+}
+
+platform::FsStatus StateStore::save_settings(const UserSettings& settings) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+
+    JsonValue obj = JsonValue::make_object();
+    obj.set("schema_version", kCurrentSchemaVersion);
+    obj.set("cache_lifetime_seconds", settings.cache_lifetime_seconds);
+    obj.set("allow_pilot_updates", settings.allow_pilot_updates);
+
+    JsonValue ig = JsonValue::make_array();
+    for (const auto& id : settings.ignored_app_ids) ig.push_back(id);
+    obj.set("ignored_app_ids", std::move(ig));
+
+    JsonValue sk = JsonValue::make_object();
+    for (const auto& kv : settings.skipped_releases) sk.set(kv.first, kv.second);
+    obj.set("skipped_releases", std::move(sk));
+
+    return fs_.write_file_atomic_sync(paths_.settings_file, obj.dump(2) + "\n");
+}
+
+std::map<std::string, CachedRelease> StateStore::load_cache(std::vector<std::string>* warnings) {
+    std::map<std::string, CachedRelease> out;
+    if (!fs_.exists(paths_.cache_file)) return out;
+
+    std::string raw;
+    if (!fs_.read_all(paths_.cache_file, raw).ok) return out;
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object() ||
+        !parsed.value.get("schema_version") ||
+        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
+        std::string saved = preserve_corrupt_file(paths_.cache_file, "cache");
+        if (warnings) warnings->push_back("Preserved unreadable cache.json to " + saved);
+        return out;
+    }
+
+    const auto* repos = parsed.value.get("releases");
+    if (!repos || !repos->is_object()) return out;
+
+    for (const auto& kv : repos->as_object()) {
+        const auto& r = kv.second;
+        if (!r.is_object()) continue;
+        CachedRelease cr;
+        cr.repo_key = kv.first;
+        cr.release_id = r.get("release_id") ? r.get("release_id")->as_uint(0) : 0;
+        cr.tag_name = r.get("tag_name") ? r.get("tag_name")->as_string_or("") : "";
+        cr.release_name = r.get("release_name") ? r.get("release_name")->as_string_or("") : "";
+        cr.html_url = r.get("html_url") ? r.get("html_url")->as_string_or("") : "";
+        cr.body_plain = r.get("body_plain") ? r.get("body_plain")->as_string_or("") : "";
+        cr.published_at = r.get("published_at") ? r.get("published_at")->as_string_or("") : "";
+        cr.checked_at_epoch = r.get("checked_at_epoch") ? r.get("checked_at_epoch")->as_int(0) : 0;
+        cr.etag = r.get("etag") ? r.get("etag")->as_string_or("") : "";
+        cr.rate_limit_reset_epoch = r.get("rate_limit_reset_epoch") ? r.get("rate_limit_reset_epoch")->as_int(0) : 0;
+        cr.rate_limit_remaining = r.get("rate_limit_remaining") ? static_cast<int>(r.get("rate_limit_remaining")->as_int(-1)) : -1;
+        cr.status = cr.tag_name.empty() ? ReleaseCheckStatus::Unchecked : ReleaseCheckStatus::Cached;
+
+        if (const auto* assets = r.get("assets"); assets && assets->is_array()) {
+            for (const auto& a : assets->as_array()) {
+                if (!a.is_object()) continue;
+                ReleaseAsset ra;
+                ra.asset_id = a.get("asset_id") ? a.get("asset_id")->as_uint(0) : 0;
+                ra.name = a.get("name") ? a.get("name")->as_string_or("") : "";
+                ra.size = a.get("size") ? a.get("size")->as_uint(0) : 0;
+                ra.download_url = a.get("download_url") ? a.get("download_url")->as_string_or("") : "";
+                ra.sha256 = a.get("sha256") ? a.get("sha256")->as_string_or("") : "";
+                if (!ra.name.empty()) cr.assets.push_back(std::move(ra));
+            }
+        }
+        out[kv.first] = std::move(cr);
+    }
+    return out;
+}
+
+platform::FsStatus StateStore::save_cache(const std::map<std::string, CachedRelease>& cache) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+
+    JsonValue root = JsonValue::make_object();
+    root.set("schema_version", kCurrentSchemaVersion);
+    JsonValue rels = JsonValue::make_object();
+
+    for (const auto& kv : cache) {
+        const auto& cr = kv.second;
+        JsonValue r = JsonValue::make_object();
+        r.set("release_id", static_cast<int64_t>(cr.release_id));
+        r.set("tag_name", cr.tag_name);
+        r.set("release_name", cr.release_name);
+        r.set("html_url", cr.html_url);
+        r.set("body_plain", cr.body_plain);
+        r.set("published_at", cr.published_at);
+        r.set("checked_at_epoch", cr.checked_at_epoch);
+        r.set("etag", cr.etag);
+        r.set("rate_limit_reset_epoch", cr.rate_limit_reset_epoch);
+        r.set("rate_limit_remaining", cr.rate_limit_remaining);
+
+        JsonValue arr = JsonValue::make_array();
+        for (const auto& a : cr.assets) {
+            JsonValue ao = JsonValue::make_object();
+            ao.set("asset_id", static_cast<int64_t>(a.asset_id));
+            ao.set("name", a.name);
+            ao.set("size", static_cast<int64_t>(a.size));
+            ao.set("download_url", a.download_url);
+            ao.set("sha256", a.sha256);
+            arr.push_back(std::move(ao));
+        }
+        r.set("assets", std::move(arr));
+        rels.set(kv.first, std::move(r));
+    }
+
+    root.set("releases", std::move(rels));
+    return fs_.write_file_atomic_sync(paths_.cache_file, root.dump(2) + "\n");
+}
+
+std::vector<TransactionRecord> StateStore::load_history(std::vector<std::string>* warnings) {
+    std::vector<TransactionRecord> out;
+    if (!fs_.exists(paths_.history_file)) return out;
+
+    std::string raw;
+    if (!fs_.read_all(paths_.history_file, raw).ok) return out;
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object() ||
+        !parsed.value.get("schema_version") ||
+        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
+        std::string saved = preserve_corrupt_file(paths_.history_file, "history");
+        if (warnings) warnings->push_back("Preserved unreadable history.json to " + saved);
+        return out;
+    }
+
+    const auto* entries = parsed.value.get("entries");
+    if (!entries || !entries->is_array()) return out;
+
+    for (const auto& item : entries->as_array()) {
+        TransactionRecord rec;
+        if (json_to_transaction(item, rec)) {
+            out.push_back(std::move(rec));
+        }
+    }
+    return out;
+}
+
+platform::FsStatus StateStore::append_history(const TransactionRecord& record) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+
+    auto history = load_history();
+    history.push_back(record);
+
+    // Keep last 200 entries to bound disk usage
+    if (history.size() > 200) {
+        history.erase(history.begin(), history.begin() + static_cast<std::ptrdiff_t>(history.size() - 200));
+    }
+
+    JsonValue root = JsonValue::make_object();
+    root.set("schema_version", kCurrentSchemaVersion);
+    JsonValue arr = JsonValue::make_array();
+    for (const auto& rec : history) {
+        arr.push_back(transaction_to_json(rec));
+    }
+    root.set("entries", std::move(arr));
+    return fs_.write_file_atomic_sync(paths_.history_file, root.dump(2) + "\n");
+}
+
+bool StateStore::has_active_journal() const {
+    return fs_.exists(paths_.journal_file);
+}
+
+StateStore::JournalLoadResult StateStore::load_journal() {
+    JournalLoadResult res;
+    if (!fs_.exists(paths_.journal_file)) {
+        return res;
+    }
+    res.exists = true;
+
+    std::string raw;
+    auto st = fs_.read_all(paths_.journal_file, raw);
+    if (!st.ok) {
+        res.error = "Unable to read active journal.json: " + st.error;
+        res.preserved_corrupt_path = preserve_corrupt_file(paths_.journal_file, "journal");
+        return res;
+    }
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !json_to_transaction(parsed.value, res.record)) {
+        res.error = "Corrupt or incompatible journal.json";
+        res.preserved_corrupt_path = preserve_corrupt_file(paths_.journal_file, "journal");
+        return res;
+    }
+
+    res.valid = true;
+    return res;
+}
+
+platform::FsStatus StateStore::write_journal(const TransactionRecord& record) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+    return fs_.write_file_atomic_sync(paths_.journal_file, transaction_to_json(record).dump(2) + "\n");
+}
+
+platform::FsStatus StateStore::clear_journal() {
+    if (!fs_.exists(paths_.journal_file)) return platform::FsStatus::success();
+    return fs_.remove_file(paths_.journal_file);
+}
+
+std::vector<BackupRecord> StateStore::load_backups(std::vector<std::string>* warnings) {
+    std::vector<BackupRecord> out;
+    if (!fs_.exists(paths_.backups_index)) return out;
+
+    std::string raw;
+    if (!fs_.read_all(paths_.backups_index, raw).ok) return out;
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object() ||
+        !parsed.value.get("schema_version") ||
+        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
+        std::string saved = preserve_corrupt_file(paths_.backups_index, "backups_index");
+        if (warnings) warnings->push_back("Preserved unreadable backups/index.json to " + saved);
+        return out;
+    }
+
+    const auto* arr = parsed.value.get("backups");
+    if (!arr || !arr->is_array()) return out;
+
+    for (const auto& item : arr->as_array()) {
+        if (!item.is_object()) continue;
+        BackupRecord b;
+        b.backup_id = item.get("backup_id") ? item.get("backup_id")->as_string_or("") : "";
+        b.app_id = item.get("app_id") ? item.get("app_id")->as_string_or("") : "";
+        b.variant = item.get("variant") ? item.get("variant")->as_string_or("") : "";
+        b.display_name = item.get("display_name") ? item.get("display_name")->as_string_or("") : "";
+        b.original_target_path = item.get("original_target_path") ? item.get("original_target_path")->as_string_or("") : "";
+        b.backup_file_path = item.get("backup_file_path") ? item.get("backup_file_path")->as_string_or("") : "";
+        b.version = item.get("version") ? item.get("version")->as_string_or("") : "";
+        b.sha256 = item.get("sha256") ? item.get("sha256")->as_string_or("") : "";
+        b.file_size = item.get("file_size") ? item.get("file_size")->as_uint(0) : 0;
+        b.created_at_epoch = item.get("created_at_epoch") ? item.get("created_at_epoch")->as_int(0) : 0;
+        b.verified = item.get("verified") && item.get("verified")->as_bool(false);
+        if (!b.backup_id.empty() && !b.backup_file_path.empty()) {
+            out.push_back(std::move(b));
+        }
+    }
+    return out;
+}
+
+platform::FsStatus StateStore::save_backups(const std::vector<BackupRecord>& backups) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+
+    JsonValue root = JsonValue::make_object();
+    root.set("schema_version", kCurrentSchemaVersion);
+    JsonValue arr = JsonValue::make_array();
+    for (const auto& b : backups) {
+        JsonValue o = JsonValue::make_object();
+        o.set("backup_id", b.backup_id);
+        o.set("app_id", b.app_id);
+        o.set("variant", b.variant);
+        o.set("display_name", b.display_name);
+        o.set("original_target_path", b.original_target_path);
+        o.set("backup_file_path", b.backup_file_path);
+        o.set("version", b.version);
+        o.set("sha256", b.sha256);
+        o.set("file_size", static_cast<int64_t>(b.file_size));
+        o.set("created_at_epoch", b.created_at_epoch);
+        o.set("verified", b.verified);
+        arr.push_back(std::move(o));
+    }
+    root.set("backups", std::move(arr));
+    return fs_.write_file_atomic_sync(paths_.backups_index, root.dump(2) + "\n");
+}
+
+} // namespace nshb::core

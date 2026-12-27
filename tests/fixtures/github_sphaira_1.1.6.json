@@ -1,0 +1,19 @@
+{
+  "id": 202612241,
+  "tag_name": "1.1.6",
+  "name": "1.1.6",
+  "html_url": "https://github.com/ITotalJustice/sphaira/releases/tag/1.1.6",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-24T15:58:11Z",
+  "body": "Sphaira launcher release packaged as ZIP.",
+  "assets": [
+    {
+      "id": 40001,
+      "name": "sphaira.zip",
+      "size": 9179013,
+      "browser_download_url": "https://github.com/ITotalJustice/sphaira/releases/download/1.1.6/sphaira.zip",
+      "digest": "sha256:872b5ae6c19cefd48c9c029a54137116c91898b9a5f54812f60882002a990e64"
+    }
+  ]
+}

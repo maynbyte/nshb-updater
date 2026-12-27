@@ -1,0 +1,19 @@
+{
+  "id": 202512021,
+  "tag_name": "12/02/2025",
+  "name": "JKSV 12/02/2025",
+  "html_url": "https://github.com/J-D-K/JKSV/releases/tag/12%2F02%2F2025",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2025-12-02T14:08:19Z",
+  "body": "December 2025 maintenance release.",
+  "assets": [
+    {
+      "id": 202512022,
+      "name": "JKSV.nro",
+      "size": 10130471,
+      "browser_download_url": "https://github.com/J-D-K/JKSV/releases/download/12%2F02%2F2025/JKSV.nro",
+      "digest": "sha256:a2b7f6372a4b81f3c3194aa6f96f2824bdea853b9a8ebf8c4a008d0d865a0cbf"
+    }
+  ]
+}

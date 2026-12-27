@@ -1,0 +1,31 @@
+# Build artifacts
+build/
+build-desktop/
+*.nro
+*.nacp
+*.elf
+*.map
+*.lst
+*.o
+*.d
+*.a
+
+# Local test and runtime outputs
+*.log
+/tmp_sd/
+sdmc/
+snapshots/
+
+# Secrets, keys, and tokens
+*.key
+*.pem
+*.prod.keys
+prod.keys
+title.keys
+.env
+*.token
+
+# IDE / OS metadata
+.vscode/.browse.*
+.DS_Store
+Thumbs.db

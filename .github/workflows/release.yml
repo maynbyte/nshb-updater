@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-release:
+    name: Test, Cross-Build & Publish Release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Desktop Tests & Catalog Validator
+        run: |
+          cmake -S . -B build-desktop -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-desktop -j$(nproc)
+          ctest --test-dir build-desktop --output-on-failure
+
+      - name: Cross-Build NSHB-Updater.nro in pinned devkitA64 container
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work devkitpro/devkita64:20250410 bash -lc "
+            dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib &&
+            make clean &&
+            make -j\$(nproc) &&
+            sha256sum NSHB-Updater.nro > NSHB-Updater.nro.sha256
+          "
+
+      - name: Generate Release Notes
+        run: |
+          cat <<'EOF' > release-notes.md
+          ## NSHB Updater ${{ github.ref_name }}
+
+          > **Note:** Check `docs/HARDWARE_RESULTS.md` for the exact list of hardware-verified apps, firmware, Atmosphère version, launcher, and launch mode. Do not assume untested apps are supported.
+
+          ### Suggested Installation Path
+          `sdmc:/switch/NSHB-Updater/NSHB-Updater.nro`
+
+          ### Checksum (SHA-256)
+          ```
+          $(cat NSHB-Updater.nro.sha256)
+          ```
+
+          ### Recovery
+          If an update is interrupted or the updater cannot launch, see `docs/RECOVERY.md` for PC-assisted SD card recovery.
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          draft: true
+          files: |
+            NSHB-Updater.nro
+            NSHB-Updater.nro.sha256
+            docs/HARDWARE_RESULTS.md

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  desktop-tests-and-catalog:
+    name: Desktop Tests & Catalog Validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Desktop C++17)
+        run: cmake -S . -B build-desktop -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build Desktop & Tests
+        run: cmake --build build-desktop -j$(nproc)
+
+      - name: Run CTest Suite (M1-M5 + Catalog Validator)
+        run: ctest --test-dir build-desktop --output-on-failure -V
+
+  switch-cross-build:
+    name: Switch NRO Cross-Build (devkitA64)
+    runs-on: ubuntu-24.04
+    container:
+      image: devkitpro/devkita64:20250410
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Switch portlibs (SDL2 + libcurl + mbedtls + zlib)
+        run: |
+          dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib
+
+      - name: Build NSHB-Updater.nro
+        run: |
+          make clean
+          make -j$(nproc)
+          test -f NSHB-Updater.nro
+          sha256sum NSHB-Updater.nro | tee NSHB-Updater.nro.sha256
+
+      - name: Upload NRO build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NSHB-Updater-nro
+          path: |
+            NSHB-Updater.nro
+            NSHB-Updater.nro.sha256
+          if-no-files-found: error

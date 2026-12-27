@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "catalog_revision": "2026-12-27-pilot",
+  "entries": [
+    {
+      "app_id": "ftpd-pro",
+      "variant": "standard",
+      "display_name": "ftpd pro",
+      "owner": "mtheall",
+      "repo": "ftpd",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/ftpd.nro",
+        "switch/ftpd/ftpd.nro",
+        "switch/ftpd-pro/ftpd.nro"
+      ],
+      "expected_filenames": [
+        "ftpd.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "ftpd pro",
+          "ftpd"
+        ],
+        "expected_authors": [
+          "mtheall"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [
+          "classic"
+        ],
+        "known_sha256": [
+          "cc8b2b335ccbe1bf1215a29c4ef3698effc879d3ddde2c6c0de505d14bc39c90"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "ftpd.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 16777216,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/config/ftpd/"
+      ],
+      "pinned_release_digests": {
+        "v3.2.1": "cc8b2b335ccbe1bf1215a29c4ef3698effc879d3ddde2c6c0de505d14bc39c90"
+      },
+      "notes": "Pilot test candidate (standard variant). Never switches to ftpd-classic.nro."
+    },
+    {
+      "app_id": "ftpd-classic",
+      "variant": "classic",
+      "display_name": "ftpd classic",
+      "owner": "mtheall",
+      "repo": "ftpd",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/ftpd-classic.nro",
+        "switch/ftpd-classic/ftpd-classic.nro",
+        "switch/ftpd/ftpd-classic.nro"
+      ],
+      "expected_filenames": [
+        "ftpd-classic.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "ftpd classic"
+        ],
+        "expected_authors": [
+          "mtheall"
+        ],
+        "required_title_tokens": [
+          "classic"
+        ],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "e915ad08719b2740a4d2708a7224e402f70647a15ee57129590b8fb66138cd0d"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "ftpd-classic.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 16777216,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/config/ftpd/"
+      ],
+      "pinned_release_digests": {
+        "v3.2.1": "e915ad08719b2740a4d2708a7224e402f70647a15ee57129590b8fb66138cd0d"
+      },
+      "notes": "Pilot test candidate (classic variant). Shares repository with ftpd-pro but keeps separate asset matching."
+    },
+    {
+      "app_id": "jksv",
+      "variant": "default",
+      "display_name": "JKSV",
+      "owner": "J-D-K",
+      "repo": "JKSV",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/JKSV.nro",
+        "switch/JKSV/JKSV.nro"
+      ],
+      "expected_filenames": [
+        "JKSV.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "JKSV"
+        ],
+        "expected_authors": [
+          "J-D-K"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "a2b7f6372a4b81f3c3194aa6f96f2824bdea853b9a8ebf8c4a008d0d865a0cbf"
+        ]
+      },
+      "version_format": "date_mdy",
+      "asset_rule": {
+        "exact_name": "JKSV.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/JKSV/",
+        "sdmc:/config/JKSV/"
+      ],
+      "pinned_release_digests": {
+        "12/02/2025": "a2b7f6372a4b81f3c3194aa6f96f2824bdea853b9a8ebf8c4a008d0d865a0cbf"
+      },
+      "notes": "Pilot test candidate using MM/DD/YYYY release tags. Never touches player save backups."
+    },
+    {
+      "app_id": "moonlight-switch",
+      "variant": "switch1",
+      "display_name": "Moonlight",
+      "owner": "XITRIX",
+      "repo": "Moonlight-Switch",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Moonlight-Switch.nro",
+        "switch/Moonlight-Switch/Moonlight-Switch.nro",
+        "switch/Moonlight/Moonlight-Switch.nro"
+      ],
+      "expected_filenames": [
+        "Moonlight-Switch.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "Moonlight",
+          "Moonlight-Switch",
+          "Moonlight Switch"
+        ],
+        "expected_authors": [
+          "XITRIX"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "594167a17b587d3bf828ea3477afbe71c114b4ef5d25940ea4ca831788d0af69"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "Moonlight-Switch.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 41943040,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/Moonlight-Switch/"
+      ],
+      "pinned_release_digests": {
+        "v1.5.0": "594167a17b587d3bf828ea3477afbe71c114b4ef5d25940ea4ca831788d0af69"
+      },
+      "notes": "Pilot test candidate with multi-platform upstream releases; only selects exact Moonlight-Switch.nro."
+    },
+    {
+      "app_id": "sphaira",
+      "variant": "launcher",
+      "display_name": "Sphaira",
+      "owner": "ITotalJustice",
+      "repo": "sphaira",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/sphaira/sphaira.nro",
+        "switch/sphaira.nro"
+      ],
+      "expected_filenames": [
+        "sphaira.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "sphaira",
+          "Sphaira"
+        ],
+        "expected_authors": [
+          "ITotalJustice",
+          "TotalJustice"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "sphaira.zip",
+        "package_type": "zip",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/config/sphaira/",
+        "sdmc:/switch/sphaira/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Homebrew launcher distributed as ZIP. Information only in v0.1.0; never replaced by NSHB Updater."
+    },
+    {
+      "app_id": "nshb-updater",
+      "variant": "self",
+      "display_name": "NSHB Updater",
+      "owner": "maynbyte",
+      "repo": "nshb-updater",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/NSHB-Updater/NSHB-Updater.nro",
+        "switch/NSHB-Updater.nro"
+      ],
+      "expected_filenames": [
+        "NSHB-Updater.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "NSHB Updater"
+        ],
+        "expected_authors": [
+          "maynbyte"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "NSHB-Updater.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "self_excluded",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/config/nshb-updater/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Self-excluded in v0.1.0. Self-update requires a separate helper in a later release."
+    }
+  ]
+}

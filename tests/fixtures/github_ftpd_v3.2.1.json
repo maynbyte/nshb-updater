@@ -1,0 +1,33 @@
+{
+  "id": 185831942,
+  "tag_name": "v3.2.1",
+  "name": "ftpd pro v3.2.1",
+  "html_url": "https://github.com/mtheall/ftpd/releases/tag/v3.2.1",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2024-11-17T07:29:51Z",
+  "body": "Bug fixes for Switch 1.\nIncludes both standard and classic builds.",
+  "assets": [
+    {
+      "id": 207610001,
+      "name": "ftpd.3dsx",
+      "size": 1408252,
+      "browser_download_url": "https://github.com/mtheall/ftpd/releases/download/v3.2.1/ftpd.3dsx",
+      "digest": null
+    },
+    {
+      "id": 207610002,
+      "name": "ftpd.nro",
+      "size": 1533963,
+      "browser_download_url": "https://github.com/mtheall/ftpd/releases/download/v3.2.1/ftpd.nro",
+      "digest": "sha256:cc8b2b335ccbe1bf1215a29c4ef3698effc879d3ddde2c6c0de505d14bc39c90"
+    },
+    {
+      "id": 207610003,
+      "name": "ftpd-classic.nro",
+      "size": 531599,
+      "browser_download_url": "https://github.com/mtheall/ftpd/releases/download/v3.2.1/ftpd-classic.nro",
+      "digest": "sha256:e915ad08719b2740a4d2708a7224e402f70647a15ee57129590b8fb66138cd0d"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": 202605241,
+  "tag_name": "v1.5.0",
+  "name": "Release v1.5.0",
+  "html_url": "https://github.com/XITRIX/Moonlight-Switch/releases/tag/v1.5.0",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-05-24T20:04:16Z",
+  "body": "Multi-platform release including Android APK, Windows ZIP, and Switch NRO.",
+  "assets": [
+    {
+      "id": 30001,
+      "name": "Debug.elf",
+      "size": 107233680,
+      "browser_download_url": "https://github.com/XITRIX/Moonlight-Switch/releases/download/v1.5.0/Debug.elf",
+      "digest": "sha256:a3f84cfbca77231c33be37ba84dd39595a251ae533577aa89ed556ce4f240235"
+    },
+    {
+      "id": 30002,
+      "name": "moonlight-app-release.apk",
+      "size": 51417949,
+      "browser_download_url": "https://github.com/XITRIX/Moonlight-Switch/releases/download/v1.5.0/moonlight-app-release.apk",
+      "digest": "sha256:daad3727314ac910bd3dfdad239afbfe34d66d492f93cff4406b9f98a353fec8"
+    },
+    {
+      "id": 30003,
+      "name": "Moonlight-Switch.nro",
+      "size": 17677907,
+      "browser_download_url": "https://github.com/XITRIX/Moonlight-Switch/releases/download/v1.5.0/Moonlight-Switch.nro",
+      "digest": "sha256:594167a17b587d3bf828ea3477afbe71c114b4ef5d25940ea4ca831788d0af69"
+    },
+    {
+      "id": 30004,
+      "name": "Moonlight-windows-ucrt64.zip",
+      "size": 56517053,
+      "browser_download_url": "https://github.com/XITRIX/Moonlight-Switch/releases/download/v1.5.0/Moonlight-windows-ucrt64.zip",
+      "digest": "sha256:91a8ffebfff171443b6e59dc62dcd6c24b047b910b613a105e7f9c07eaf34483"
+    }
+  ]
+}
