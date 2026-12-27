@@ -27,7 +27,7 @@ jobs:
     name: Switch NRO Cross-Build (devkitA64)
     runs-on: ubuntu-24.04
     container:
-      image: devkitpro/devkita64:20250410
+      image: devkitpro/devkita64:20260219
     steps:
       - name: Checkout
         uses: actions/checkout@v4

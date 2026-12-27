@@ -63,7 +63,7 @@ If `switch-sdl2` or `switch-curl` are not installed, the `Makefile` automaticall
 ### Optional: Building with Docker (Matches GitHub Actions CI)
 
 ```bash
-docker run --rm -v "$PWD:/work" -w /work devkitpro/devkita64:20250410 bash -lc "
+docker run --rm -v "$PWD:/work" -w /work devkitpro/devkita64:20260219 bash -lc "
   dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib &&
   make clean &&
   make -j\$(nproc)

@@ -4,7 +4,7 @@ NSHB Updater's platform-independent core (`source/core/`) implements FIPS 180-4 
 
 ## Switch Target Toolchain & Portlibs
 
-Pinned CI toolchain container: `devkitpro/devkita64:20250410`
+Pinned CI toolchain container: `devkitpro/devkita64:20260219`
 
 | Dependency | Purpose | License |
 | --- | --- | --- |
