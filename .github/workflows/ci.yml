@@ -32,9 +32,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Switch portlibs (SDL2 + TTF + Image + libcurl + mbedtls + zlib)
+      - name: Verify preinstalled Switch portlibs (SDL2 + TTF + Image + libcurl)
         run: |
-          dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-curl switch-mbedtls switch-zlib
+          PKG_CONFIG="${DEVKITPRO}/portlibs/switch/bin/aarch64-none-elf-pkg-config"
+          "$PKG_CONFIG" --exists sdl2 SDL2_ttf SDL2_image libcurl
+          "$PKG_CONFIG" --modversion sdl2 SDL2_ttf SDL2_image libcurl
 
       - name: Build NSHB-Updater.nro
         run: |
