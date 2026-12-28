@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_revision": "2026-12-27-pilot",
+  "catalog_revision": "2026-12-28-expanded",
   "entries": [
     {
       "app_id": "ftpd-pro",
@@ -190,6 +190,484 @@
       "notes": "Pilot test candidate with multi-platform upstream releases; only selects exact Moonlight-Switch.nro."
     },
     {
+      "app_id": "checkpoint",
+      "variant": "default",
+      "display_name": "Checkpoint",
+      "owner": "BernardoGiordano",
+      "repo": "Checkpoint",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Checkpoint.nro",
+        "switch/Checkpoint/Checkpoint.nro"
+      ],
+      "expected_filenames": [
+        "Checkpoint.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "Checkpoint"
+        ],
+        "expected_authors": [
+          "Bernardo Giordano, FlagBrew",
+          "Bernardo Giordano",
+          "FlagBrew"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "e2c76687df29f845f11a61a62a25327703b22250d4a78dbdbed6dd1401253e48"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "Checkpoint.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/Checkpoint/saves/"
+      ],
+      "pinned_release_digests": {
+        "v5.3.0": "e2c76687df29f845f11a61a62a25327703b22250d4a78dbdbed6dd1401253e48"
+      },
+      "notes": "Standalone save manager NRO. Save backups under sdmc:/switch/Checkpoint/saves/ are never modified."
+    },
+    {
+      "app_id": "goldleaf",
+      "variant": "default",
+      "display_name": "Goldleaf",
+      "owner": "XorTroll",
+      "repo": "Goldleaf",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Goldleaf.nro",
+        "switch/Goldleaf/Goldleaf.nro"
+      ],
+      "expected_filenames": [
+        "Goldleaf.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "Goldleaf"
+        ],
+        "expected_authors": [
+          "XorTroll"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "4f05301db5d090d79bf04503af7e1eca587a60709c626e7e67f9e57b2fcc0017"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "Goldleaf.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/Goldleaf/"
+      ],
+      "pinned_release_digests": {
+        "1.2.1": "4f05301db5d090d79bf04503af7e1eca587a60709c626e7e67f9e57b2fcc0017"
+      },
+      "notes": "Multipurpose Switch homebrew manager distributed as a standalone NRO."
+    },
+    {
+      "app_id": "nxthemes-installer",
+      "variant": "default",
+      "display_name": "NXThemes Installer",
+      "owner": "exelix11",
+      "repo": "SwitchThemeInjector",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/NXThemesInstaller.nro",
+        "switch/NXThemesInstaller/NXThemesInstaller.nro",
+        "switch/NXThemes/NXThemesInstaller.nro"
+      ],
+      "expected_filenames": [
+        "NXThemesInstaller.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "NXThemes Installer",
+          "NXThemesInstaller"
+        ],
+        "expected_authors": [
+          "exelix",
+          "exelix11"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "36ac0fac5477e08a176b2f155b8b3c170c1291004d943541348599bae8cf97a1"
+        ]
+      },
+      "version_format": "numeric",
+      "tag_prefix": "nxt-",
+      "asset_rule": {
+        "exact_name": "NXThemesInstaller.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/themes/"
+      ],
+      "pinned_release_digests": {
+        "nxt-3.0.2": "36ac0fac5477e08a176b2f155b8b3c170c1291004d943541348599bae8cf97a1"
+      },
+      "notes": "Standalone theme installer NRO. Uses nxt- release tag prefix."
+    },
+    {
+      "app_id": "switch-90dns-tester",
+      "variant": "default",
+      "display_name": "90DNS Testing Utility",
+      "owner": "meganukebmp",
+      "repo": "Switch_90DNS_tester",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Switch_90DNS_tester.nro",
+        "switch/Switch_90DNS_tester/Switch_90DNS_tester.nro",
+        "switch/90DNS_tester/Switch_90DNS_tester.nro"
+      ],
+      "expected_filenames": [
+        "Switch_90DNS_tester.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "90DNS Testing Utility",
+          "Switch 90DNS tester"
+        ],
+        "expected_authors": [
+          "Nexrem",
+          "meganukebmp"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "0ce5c67e93983f14161148b8796726ebf6b4f86ffb77b49b842fe017c7e5fd14"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "Switch_90DNS_tester.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 8388608,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [],
+      "pinned_release_digests": {
+        "v1.1.0": "0ce5c67e93983f14161148b8796726ebf6b4f86ffb77b49b842fe017c7e5fd14"
+      },
+      "notes": "Lightweight DNS/network blocking verification utility."
+    },
+    {
+      "app_id": "switchfin",
+      "variant": "switch1",
+      "display_name": "Switchfin",
+      "owner": "dragonflylee",
+      "repo": "switchfin",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Switchfin.nro",
+        "switch/Switchfin/Switchfin.nro",
+        "switch/switchfin/Switchfin.nro"
+      ],
+      "expected_filenames": [
+        "Switchfin.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "Switchfin"
+        ],
+        "expected_authors": [
+          "dragonflylee"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "80d59ed864092a9ebcb152dc770111bc6f598f2bb920d3cac81209a68ed9eb81"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "Switchfin.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 67108864,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/config/switchfin/"
+      ],
+      "pinned_release_digests": {
+        "1.0.1": "80d59ed864092a9ebcb152dc770111bc6f598f2bb920d3cac81209a68ed9eb81"
+      },
+      "notes": "Native Jellyfin client for Switch. Multi-platform GitHub release; selects exact Switchfin.nro only."
+    },
+    {
+      "app_id": "simple-mod-downloader",
+      "variant": "default",
+      "display_name": "SimpleModDownloader",
+      "owner": "PoloNX",
+      "repo": "SimpleModDownloader",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/SimpleModDownloader.nro",
+        "switch/SimpleModDownloader/SimpleModDownloader.nro"
+      ],
+      "expected_filenames": [
+        "SimpleModDownloader.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "SimpleModDownloader"
+        ],
+        "expected_authors": [
+          "PoloNX"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "d43076f965245b7f657bf424704485dd68597127aafa4e0c4e07f1b5982bc199"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "SimpleModDownloader.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/config/SimpleModDownloader/"
+      ],
+      "pinned_release_digests": {
+        "2.3.0": "d43076f965245b7f657bf424704485dd68597127aafa4e0c4e07f1b5982bc199"
+      },
+      "notes": "Standalone game mod browser and downloader NRO."
+    },
+    {
+      "app_id": "switch-time",
+      "variant": "default",
+      "display_name": "SwitchTime",
+      "owner": "3096",
+      "repo": "switch-time",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/switch-time.nro",
+        "switch/switch-time/switch-time.nro",
+        "switch/SwitchTime/switch-time.nro"
+      ],
+      "expected_filenames": [
+        "switch-time.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "SwitchTime"
+        ],
+        "expected_authors": [
+          "3096, thedax, ZHDreamer, cytraen, vonhabsbourg, izenn, gzk_47",
+          "3096"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": [
+          "e8f19340411af6d2b6808d0ce534b346599b785132490e9f09a5f7e6eeb0a742"
+        ]
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "switch-time.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 8388608,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [],
+      "pinned_release_digests": {
+        "0.1.6": "e8f19340411af6d2b6808d0ce534b346599b785132490e9f09a5f7e6eeb0a742"
+      },
+      "notes": "Standalone NTP clock synchronization utility NRO."
+    },
+    {
+      "app_id": "nx-shell",
+      "variant": "default",
+      "display_name": "NX-Shell",
+      "owner": "joel16",
+      "repo": "NX-Shell",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/NX-Shell.nro",
+        "switch/NX-Shell/NX-Shell.nro"
+      ],
+      "expected_filenames": [
+        "NX-Shell.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "NX-Shell"
+        ],
+        "expected_authors": [
+          "Joel16",
+          "joel16"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "NX-Shell.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/NX-Shell/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "File manager NRO. Older GitHub releases without an API digest stay in 'New release found' until a newer release or pinned digest is supplied."
+    },
+    {
+      "app_id": "nx-activity-log",
+      "variant": "default",
+      "display_name": "NX Activity Log",
+      "owner": "tallbl0nde",
+      "repo": "NX-Activity-Log",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/NX-Activity-Log.nro",
+        "switch/NX-Activity-Log/NX-Activity-Log.nro"
+      ],
+      "expected_filenames": [
+        "NX-Activity-Log.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "NX Activity Log",
+          "NX-Activity-Log"
+        ],
+        "expected_authors": [
+          "tallbl0nde"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "NX-Activity-Log.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/config/NX-Activity-Log/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Playtime tracker NRO. Requires a verified SHA-256 digest from GitHub API or catalog pin before install."
+    },
+    {
+      "app_id": "nxdumptool",
+      "variant": "default",
+      "display_name": "nxdumptool",
+      "owner": "DarkMatterCore",
+      "repo": "nxdumptool",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/nxdumptool.nro",
+        "switch/nxdumptool/nxdumptool.nro"
+      ],
+      "expected_filenames": [
+        "nxdumptool.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "nxdumptool"
+        ],
+        "expected_authors": [
+          "DarkMatterCore"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "nxdumptool.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/nxdumptool/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Gamecard/title backup utility NRO. Requires a verified SHA-256 digest before install."
+    },
+    {
+      "app_id": "edizon",
+      "variant": "default",
+      "display_name": "EdiZon",
+      "owner": "WerWolv",
+      "repo": "EdiZon",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/EdiZon.nro",
+        "switch/EdiZon/EdiZon.nro"
+      ],
+      "expected_filenames": [
+        "EdiZon.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "EdiZon"
+        ],
+        "expected_authors": [
+          "WerWolv"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "EdiZon.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "pilot_candidate",
+      "allow_update_in_v01": true,
+      "protected_paths": [
+        "sdmc:/switch/EdiZon/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Save editor NRO. Requires a verified SHA-256 digest before install."
+    },
+    {
       "app_id": "sphaira",
       "variant": "launcher",
       "display_name": "Sphaira",
@@ -231,6 +709,212 @@
       ],
       "pinned_release_digests": {},
       "notes": "Homebrew launcher distributed as ZIP. Information only in v0.1.0; never replaced by NSHB Updater."
+    },
+    {
+      "app_id": "hbmenu",
+      "variant": "launcher",
+      "display_name": "Homebrew Menu",
+      "owner": "switchbrew",
+      "repo": "nx-hbmenu",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "hbmenu.nro",
+        "switch/hbmenu.nro",
+        "switch/hbmenu/hbmenu.nro"
+      ],
+      "expected_filenames": [
+        "hbmenu.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "hbmenu",
+          "Homebrew Menu"
+        ],
+        "expected_authors": [
+          "switchbrew"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "nx-hbmenu_v3.6.1.zip",
+        "package_type": "zip",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 16777216,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [],
+      "pinned_release_digests": {},
+      "notes": "Active homebrew launcher. Information only in v0.1.0; never replaced."
+    },
+    {
+      "app_id": "hb-appstore",
+      "variant": "installer",
+      "display_name": "HB App Store",
+      "owner": "fortheusers",
+      "repo": "hb-appstore",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/appstore/appstore.nro",
+        "switch/appstore.nro",
+        "switch/hb-appstore/appstore.nro"
+      ],
+      "expected_filenames": [
+        "appstore.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "HB App Store",
+          "Homebrew App Store"
+        ],
+        "expected_authors": [
+          "4TU Team",
+          "fortheusers"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "appstore.nro",
+        "package_type": "nro",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/switch/appstore/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "External package manager. Kept info-only in v0.1.0 so NSHB Updater never conflicts with another installer."
+    },
+    {
+      "app_id": "wiliwili",
+      "variant": "zip",
+      "display_name": "wiliwili",
+      "owner": "xfangfang",
+      "repo": "wiliwili",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/wiliwili/wiliwili.nro",
+        "switch/wiliwili.nro"
+      ],
+      "expected_filenames": [
+        "wiliwili.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "wiliwili"
+        ],
+        "expected_authors": [
+          "xfangfang"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "wiliwili-NintendoSwitch.zip",
+        "package_type": "zip",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 41943040,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/config/wiliwili/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Distributed as a multi-file ZIP archive. Recognized as info-only in v0.1.0 (ZIP support is a v0.2 candidate)."
+    },
+    {
+      "app_id": "breeze",
+      "variant": "zip",
+      "display_name": "Breeze",
+      "owner": "tomvita",
+      "repo": "Breeze-Beta",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/Breeze/Breeze.nro",
+        "switch/Breeze.nro"
+      ],
+      "expected_filenames": [
+        "Breeze.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "a game cheating tool",
+          "Breeze"
+        ],
+        "expected_authors": [
+          "Tomvita"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "tag_prefix": "beta",
+      "asset_rule": {
+        "exact_name": "Breeze.zip",
+        "package_type": "zip",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/switch/Breeze/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "Distributed as a ZIP package. Recognized as info-only in v0.1.0."
+    },
+    {
+      "app_id": "aio-switch-updater",
+      "variant": "system-tool",
+      "display_name": "All-in-One Switch Updater",
+      "owner": "HamletDuFromage",
+      "repo": "aio-switch-updater",
+      "switch_generation": "switch1",
+      "allowed_locations": [
+        "switch/aio-switch-updater/aio-switch-updater.nro",
+        "switch/aio-switch-updater.nro"
+      ],
+      "expected_filenames": [
+        "aio-switch-updater.nro"
+      ],
+      "identity_checks": {
+        "expected_titles": [
+          "All-in-One Switch Updater",
+          "aio-switch-updater"
+        ],
+        "expected_authors": [
+          "HamletDuFromage"
+        ],
+        "required_title_tokens": [],
+        "forbidden_title_tokens": [],
+        "known_sha256": []
+      },
+      "version_format": "numeric",
+      "asset_rule": {
+        "exact_name": "aio-switch-updater.zip",
+        "package_type": "zip",
+        "platform": "switch1"
+      },
+      "max_size_bytes": 33554432,
+      "support_status": "info_only",
+      "allow_update_in_v01": false,
+      "protected_paths": [
+        "sdmc:/config/aio-switch-updater/"
+      ],
+      "pinned_release_digests": {},
+      "notes": "External CFW/system updater distributed as ZIP. Kept info-only in v0.1.0."
     },
     {
       "app_id": "nshb-updater",

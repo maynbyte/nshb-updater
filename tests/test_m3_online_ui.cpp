@@ -198,5 +198,33 @@ int main() {
         NSHB_EXPECT_EQ(extract_https_host("https://user@github.com/file.nro"), std::string(""));
     });
 
+    suite.run("Option B 3-column grid navigation moves across columns and rows cleanly", []() {
+        TempDir sd("nshb_m3_grid_");
+        PosixFileSystem fs;
+        FakeClock clock(1766832000);
+        MockHttpClient http;
+
+        for (int i = 1; i <= 5; ++i) {
+            write_bytes(sd.path() + "/switch/app" + std::to_string(i) + ".nro",
+                        make_synthetic_nro("App " + std::to_string(i), "Dev", "1.0.0"));
+        }
+
+        auto cat_res = Catalog::load_from_file(fs, std::string(NSHB_SOURCE_DIR) + "/romfs/catalog.json");
+        Catalog cat(cat_res.entries);
+        StateStore store(fs, clock, sd.path() + "/config/nshb-updater");
+        AppController ui(fs, http, clock, store, cat, sd.path(), "");
+        ui.initialize();
+
+        NSHB_EXPECT_EQ(ui.selected_index(), 0);
+        ui.handle_button(Button::Right);
+        NSHB_EXPECT_EQ(ui.selected_index(), 1);
+        ui.handle_button(Button::Down); // +3 columns -> index 4
+        NSHB_EXPECT_EQ(ui.selected_index(), 4);
+        ui.handle_button(Button::Up);   // -3 columns -> index 1
+        NSHB_EXPECT_EQ(ui.selected_index(), 1);
+        ui.handle_button(Button::Left);
+        NSHB_EXPECT_EQ(ui.selected_index(), 0);
+    });
+
     return suite.exit_code();
 }

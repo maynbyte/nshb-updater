@@ -240,6 +240,9 @@ CatalogLoadResult Catalog::load_from_json_string(const std::string& json_text) {
         if (e.version_format == VersionFormat::Unknown) {
             res.errors.push_back(ctx + ": invalid version_format '" + vf + "'");
         }
+        if (const auto* tp = item.get("tag_prefix"); tp && tp->is_string()) {
+            e.tag_prefix = tp->as_string();
+        }
 
         const auto* ar = item.get("asset_rule");
         if (!ar || !ar->is_object()) {

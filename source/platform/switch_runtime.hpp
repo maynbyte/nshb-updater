@@ -31,6 +31,7 @@ private:
     bool initialized_ = false;
     bool romfs_ok_ = false;
     bool socket_ok_ = false;
+    bool pl_ok_ = false;
     RuntimePaths paths_;
 };
 

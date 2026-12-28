@@ -40,7 +40,7 @@ Install the Switch development group and required portlibs:
 
 ```bash
 sudo dkp-pacman -Syu --noconfirm
-sudo dkp-pacman -S --noconfirm switch-dev switch-sdl2 switch-curl switch-mbedtls switch-zlib
+sudo dkp-pacman -S --noconfirm switch-dev switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-curl switch-mbedtls switch-zlib
 ```
 
 ## 3. Cross-Compile `NSHB-Updater.nro`
@@ -64,7 +64,7 @@ If `switch-sdl2` or `switch-curl` are not installed, the `Makefile` automaticall
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work devkitpro/devkita64:20260219 bash -lc "
-  dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib &&
+  dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-curl switch-mbedtls switch-zlib &&
   make clean &&
   make -j\$(nproc)
 "

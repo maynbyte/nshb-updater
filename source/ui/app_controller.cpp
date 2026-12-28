@@ -525,15 +525,38 @@ void AppController::handle_button(platform::Button btn, const RedrawCallback& on
 
     if (screen_ == Screen::Installed || screen_ == Screen::Updates) {
         auto vis = visible_apps();
+        const int count = static_cast<int>(vis.size());
         switch (btn) {
+            case platform::Button::Left:
+                if (count > 0) {
+                    selected_index_ = (selected_index_ > 0) ? selected_index_ - 1 : count - 1;
+                }
+                break;
+            case platform::Button::Right:
+                if (count > 0) {
+                    selected_index_ = (selected_index_ + 1) % count;
+                }
+                break;
             case platform::Button::Up:
-                if (!vis.empty()) {
-                    selected_index_ = (selected_index_ > 0) ? selected_index_ - 1 : static_cast<int>(vis.size()) - 1;
+                if (count > 0) {
+                    if (selected_index_ >= kGridColumns) {
+                        selected_index_ -= kGridColumns;
+                    } else if (selected_index_ > 0) {
+                        selected_index_ = 0;
+                    } else {
+                        selected_index_ = count - 1;
+                    }
                 }
                 break;
             case platform::Button::Down:
-                if (!vis.empty()) {
-                    selected_index_ = (selected_index_ + 1) % static_cast<int>(vis.size());
+                if (count > 0) {
+                    if (selected_index_ + kGridColumns < count) {
+                        selected_index_ += kGridColumns;
+                    } else if (selected_index_ + 1 < count) {
+                        selected_index_ = count - 1;
+                    } else {
+                        selected_index_ = 0;
+                    }
                 }
                 break;
             case platform::Button::Y:
@@ -542,7 +565,7 @@ void AppController::handle_button(platform::Button btn, const RedrawCallback& on
                 }
                 break;
             case platform::Button::A:
-                if (!vis.empty() && selected_index_ >= 0 && selected_index_ < static_cast<int>(vis.size())) {
+                if (count > 0 && selected_index_ >= 0 && selected_index_ < count) {
                     open_update_review(*vis[selected_index_]);
                 }
                 break;

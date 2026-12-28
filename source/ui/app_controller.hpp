@@ -130,8 +130,11 @@ public:
     const std::string& privacy_notice() const { return privacy_notice_; }
     int64_t last_check_epoch() const { return last_check_epoch_; }
 
+    static constexpr int kGridColumns = 3;
+
     std::vector<const core::EvaluatedApp*> visible_apps() const;
     int selected_index() const { return selected_index_; }
+    const platform::IFileSystem& filesystem() const { return fs_; }
 
     const ReviewContext& review() const { return review_; }
     const ProgressContext& progress() const { return progress_; }

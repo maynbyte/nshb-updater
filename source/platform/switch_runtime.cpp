@@ -30,6 +30,9 @@ bool SwitchRuntime::initialize(int argc, char* argv[]) {
     rc = socketInitializeDefault();
     socket_ok_ = R_SUCCEEDED(rc);
 
+    rc = plInitialize(PlServiceType_User);
+    pl_ok_ = R_SUCCEEDED(rc);
+
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&g_pad);
 
@@ -61,6 +64,10 @@ bool SwitchRuntime::initialize(int argc, char* argv[]) {
 void SwitchRuntime::shutdown() {
     if (!initialized_) return;
 #ifdef __SWITCH__
+    if (pl_ok_) {
+        plExit();
+        pl_ok_ = false;
+    }
     if (socket_ok_) {
         socketExit();
         socket_ok_ = false;

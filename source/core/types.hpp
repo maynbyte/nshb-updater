@@ -136,6 +136,7 @@ struct CatalogEntry {
     std::vector<std::string> expected_filenames;
     IdentityChecks identity;
     VersionFormat version_format = VersionFormat::Numeric;
+    std::string tag_prefix; // Optional tag prefix stripped before version compare (e.g. "nxt-")
     AssetRule asset_rule;
     uint64_t max_size_bytes = 64ULL * 1024ULL * 1024ULL;
     SupportStatus support_status = SupportStatus::PilotCandidate;
@@ -151,6 +152,8 @@ struct NroMetadata {
     bool has_nacp = false;
     uint64_t file_size = 0;
     uint32_t nro_size = 0;
+    uint64_t icon_offset = 0;
+    uint64_t icon_size = 0;
     std::string build_id_hex;
     std::string title;
     std::string author;

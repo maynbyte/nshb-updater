@@ -32,9 +32,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Switch portlibs (SDL2 + libcurl + mbedtls + zlib)
+      - name: Install Switch portlibs (SDL2 + TTF + Image + libcurl + mbedtls + zlib)
         run: |
-          dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib
+          dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-curl switch-mbedtls switch-zlib
 
       - name: Build NSHB-Updater.nro
         run: |

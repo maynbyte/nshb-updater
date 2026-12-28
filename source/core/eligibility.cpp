@@ -113,10 +113,16 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
             continue;
         }
 
-        // Compare versions using the catalog's declared format
+        // Compare versions using the catalog's declared format (stripping optional catalog tag_prefix)
+        auto strip_prefix = [&](const std::string& raw) -> std::string {
+            if (!rule.tag_prefix.empty() && raw.rfind(rule.tag_prefix, 0) == 0) {
+                return raw.substr(rule.tag_prefix.size());
+            }
+            return raw;
+        };
         std::string cmp_reason;
-        eval.version_compare = compare_versions(entry.metadata.display_version,
-                                                rel.tag_name,
+        eval.version_compare = compare_versions(strip_prefix(entry.metadata.display_version),
+                                                strip_prefix(rel.tag_name),
                                                 rule.version_format,
                                                 &cmp_reason);
 

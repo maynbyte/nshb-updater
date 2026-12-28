@@ -45,28 +45,51 @@ int main() {
         }
         NSHB_EXPECT_TRUE(res.ok);
         NSHB_EXPECT_EQ(res.schema_version, 1);
-        NSHB_EXPECT_TRUE(res.entries.size() >= 6);
+        NSHB_EXPECT_EQ(res.entries.size(), size_t{22});
 
         Catalog cat(res.entries);
         auto ftpd_std = cat.find_by_app_id("ftpd-pro");
         auto ftpd_cls = cat.find_by_app_id("ftpd-classic");
         auto jksv = cat.find_by_app_id("jksv");
         auto moon = cat.find_by_app_id("moonlight-switch");
+        auto checkpoint = cat.find_by_app_id("checkpoint");
+        auto goldleaf = cat.find_by_app_id("goldleaf");
+        auto nxthemes = cat.find_by_app_id("nxthemes-installer");
+        auto dns90 = cat.find_by_app_id("switch-90dns-tester");
+        auto switchfin = cat.find_by_app_id("switchfin");
+        auto smd = cat.find_by_app_id("simple-mod-downloader");
+        auto swtime = cat.find_by_app_id("switch-time");
         auto sphaira = cat.find_by_app_id("sphaira");
+        auto hbmenu = cat.find_by_app_id("hbmenu");
+        auto appstore = cat.find_by_app_id("hb-appstore");
         auto self = cat.find_by_app_id("nshb-updater");
 
         NSHB_EXPECT_TRUE(ftpd_std.has_value());
         NSHB_EXPECT_TRUE(ftpd_cls.has_value());
         NSHB_EXPECT_TRUE(jksv.has_value());
         NSHB_EXPECT_TRUE(moon.has_value());
+        NSHB_EXPECT_TRUE(checkpoint.has_value());
+        NSHB_EXPECT_TRUE(goldleaf.has_value());
+        NSHB_EXPECT_TRUE(nxthemes.has_value());
+        NSHB_EXPECT_TRUE(dns90.has_value());
+        NSHB_EXPECT_TRUE(switchfin.has_value());
+        NSHB_EXPECT_TRUE(smd.has_value());
+        NSHB_EXPECT_TRUE(swtime.has_value());
         NSHB_EXPECT_TRUE(sphaira.has_value());
+        NSHB_EXPECT_TRUE(hbmenu.has_value());
+        NSHB_EXPECT_TRUE(appstore.has_value());
         NSHB_EXPECT_TRUE(self.has_value());
 
         // Policy invariants from Section 2
         NSHB_EXPECT_NE(ftpd_std->asset_rule.exact_name, ftpd_cls->asset_rule.exact_name);
         NSHB_EXPECT_EQ(jksv->version_format, VersionFormat::DateMDY);
+        NSHB_EXPECT_EQ(nxthemes->tag_prefix, std::string("nxt-"));
         NSHB_EXPECT_EQ(sphaira->support_status, SupportStatus::InfoOnly);
         NSHB_EXPECT_FALSE(sphaira->allow_update_in_v01);
+        NSHB_EXPECT_EQ(hbmenu->support_status, SupportStatus::InfoOnly);
+        NSHB_EXPECT_FALSE(hbmenu->allow_update_in_v01);
+        NSHB_EXPECT_EQ(appstore->support_status, SupportStatus::InfoOnly);
+        NSHB_EXPECT_FALSE(appstore->allow_update_in_v01);
         NSHB_EXPECT_EQ(self->support_status, SupportStatus::SelfExcluded);
         NSHB_EXPECT_FALSE(self->allow_update_in_v01);
     });

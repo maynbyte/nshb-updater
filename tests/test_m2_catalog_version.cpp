@@ -172,6 +172,42 @@ int main() {
         NSHB_EXPECT_EQ(evals[0].eligibility, EligibilityStatus::NewReleaseFound);
     });
 
+    suite.run("Catalog tag_prefix stripping works for NXThemesInstaller (nxt-3.0.2 vs 3.0.1)", []() {
+        TempDir sd("nshb_m2_prefix_");
+        nshb::platform::PosixFileSystem fs;
+
+        write_bytes(sd.path() + "/switch/NXThemesInstaller.nro",
+                    make_synthetic_nro("NXThemes Installer", "exelix", "3.0.1"));
+
+        auto cat_res = Catalog::load_from_file(fs, std::string(NSHB_SOURCE_DIR) + "/romfs/catalog.json");
+        NSHB_EXPECT_TRUE(cat_res.ok);
+        Catalog cat(cat_res.entries);
+
+        ScanOptions opts;
+        opts.sd_root = sd.path();
+        auto scan = scan_installed_nros(fs, opts);
+        cat.match_inventory(fs, scan.entries);
+
+        CachedRelease rel;
+        rel.repo_key = "exelix11/SwitchThemeInjector";
+        rel.release_id = 555;
+        rel.tag_name = "nxt-3.0.2";
+        rel.status = ReleaseCheckStatus::Fresh;
+        ReleaseAsset a;
+        a.asset_id = 556;
+        a.name = "NXThemesInstaller.nro";
+        a.size = 10467778;
+        a.download_url = "https://github.com/exelix11/SwitchThemeInjector/releases/download/nxt-3.0.2/NXThemesInstaller.nro";
+        a.sha256 = "36ac0fac5477e08a176b2f155b8b3c170c1291004d943541348599bae8cf97a1";
+        rel.assets.push_back(a);
+
+        UserSettings settings;
+        auto evals = evaluate_inventory(scan.entries, cat, {{"exelix11/SwitchThemeInjector", rel}}, settings);
+        NSHB_EXPECT_EQ(evals.size(), size_t{1});
+        NSHB_EXPECT_EQ(evals[0].eligibility, EligibilityStatus::ReadyToInstall);
+        NSHB_EXPECT_EQ(evals[0].matched_asset->name, std::string("NXThemesInstaller.nro"));
+    });
+
     suite.run("Rejects draft and prerelease GitHub payloads", []() {
         CachedRelease out;
         std::string err;

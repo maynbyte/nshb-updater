@@ -161,6 +161,10 @@ NroMetadata parse_nro_file(const platform::IFileSystem& fs,
         meta.error_reason = "ASET icon section offset/size out of bounds";
         return meta;
     }
+    if (icon_sz > 0 && icon_sz <= 512ULL * 1024ULL) {
+        meta.icon_offset = static_cast<uint64_t>(nro_size) + icon_off;
+        meta.icon_size = icon_sz;
+    }
     if (!valid_section(nacp_off, nacp_sz)) {
         meta.error_reason = "ASET NACP section offset/size out of bounds";
         return meta;

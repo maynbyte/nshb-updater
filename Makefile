@@ -37,11 +37,13 @@ INCLUDES    := source
 ROMFS       := romfs
 
 #---------------------------------------------------------------------------------
-# Optional portlibs auto-detection (switch-sdl2 and switch-curl)
+# Optional portlibs auto-detection (switch-sdl2, switch-sdl2_ttf, switch-sdl2_image, switch-curl)
 #---------------------------------------------------------------------------------
-PKG_CONFIG  := $(DEVKITPRO)/portlibs/switch/bin/aarch64-none-elf-pkg-config
-HAS_SDL2    := $(shell $(PKG_CONFIG) --exists sdl2 2>/dev/null && echo 1)
-HAS_CURL    := $(shell $(PKG_CONFIG) --exists libcurl 2>/dev/null && echo 1)
+PKG_CONFIG     := $(DEVKITPRO)/portlibs/switch/bin/aarch64-none-elf-pkg-config
+HAS_SDL2       := $(shell $(PKG_CONFIG) --exists sdl2 2>/dev/null && echo 1)
+HAS_SDL2_TTF   := $(shell $(PKG_CONFIG) --exists SDL2_ttf 2>/dev/null && echo 1)
+HAS_SDL2_IMAGE := $(shell $(PKG_CONFIG) --exists SDL2_image 2>/dev/null && echo 1)
+HAS_CURL       := $(shell $(PKG_CONFIG) --exists libcurl 2>/dev/null && echo 1)
 
 EXTRA_DEFINES :=
 EXTRA_CFLAGS  :=
@@ -49,14 +51,24 @@ EXTRA_LIBS    :=
 
 ifeq ($(HAS_SDL2),1)
 EXTRA_DEFINES += -DNSHB_USE_SDL2
+ifeq ($(HAS_SDL2_TTF),1)
+EXTRA_DEFINES += -DNSHB_USE_SDL2_TTF
+EXTRA_CFLAGS  += $(shell $(PKG_CONFIG) --cflags SDL2_ttf)
+EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs --static SDL2_ttf)
+endif
+ifeq ($(HAS_SDL2_IMAGE),1)
+EXTRA_DEFINES += -DNSHB_USE_SDL2_IMAGE
+EXTRA_CFLAGS  += $(shell $(PKG_CONFIG) --cflags SDL2_image)
+EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs --static SDL2_image)
+endif
 EXTRA_CFLAGS  += $(shell $(PKG_CONFIG) --cflags sdl2)
-EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs sdl2)
+EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs --static sdl2)
 endif
 
 ifeq ($(HAS_CURL),1)
 EXTRA_DEFINES += -DNSHB_HAS_CURL
 EXTRA_CFLAGS  += $(shell $(PKG_CONFIG) --cflags libcurl)
-EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs libcurl)
+EXTRA_LIBS    += $(shell $(PKG_CONFIG) --libs --static libcurl)
 endif
 
 #---------------------------------------------------------------------------------

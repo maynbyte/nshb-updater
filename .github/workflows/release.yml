@@ -25,7 +25,7 @@ jobs:
       - name: Cross-Build NSHB-Updater.nro in pinned devkitA64 container
         run: |
           docker run --rm -v "${{ github.workspace }}:/work" -w /work devkitpro/devkita64:20260219 bash -lc "
-            dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-curl switch-mbedtls switch-zlib &&
+            dkp-pacman -Sy --noconfirm --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-curl switch-mbedtls switch-zlib &&
             make clean &&
             make -j\$(nproc) &&
             sha256sum NSHB-Updater.nro > NSHB-Updater.nro.sha256
