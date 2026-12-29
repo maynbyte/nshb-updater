@@ -86,6 +86,19 @@ std::string to_string(ReleaseCheckStatus s) {
     return "Unchecked";
 }
 
+std::string serialize_release_check_status(ReleaseCheckStatus s) {
+    switch (s) {
+        case ReleaseCheckStatus::Unchecked: return "unchecked";
+        case ReleaseCheckStatus::Fresh: return "fresh";
+        case ReleaseCheckStatus::Cached: return "cached";
+        case ReleaseCheckStatus::Stale: return "stale";
+        case ReleaseCheckStatus::Failed: return "failed";
+        case ReleaseCheckStatus::RateLimited: return "rate_limited";
+        case ReleaseCheckStatus::Offline: return "offline";
+    }
+    return "unchecked";
+}
+
 std::string to_string(TransactionPhase p) {
     switch (p) {
         case TransactionPhase::None: return "none";
@@ -133,6 +146,16 @@ VersionFormat parse_version_format(const std::string& s) {
     if (s == "date_ymd") return VersionFormat::DateYMD;
     if (s == "date_dmy") return VersionFormat::DateDMY;
     return VersionFormat::Unknown;
+}
+
+ReleaseCheckStatus parse_release_check_status(const std::string& s) {
+    if (s == "fresh") return ReleaseCheckStatus::Fresh;
+    if (s == "cached") return ReleaseCheckStatus::Cached;
+    if (s == "stale") return ReleaseCheckStatus::Stale;
+    if (s == "failed") return ReleaseCheckStatus::Failed;
+    if (s == "rate_limited") return ReleaseCheckStatus::RateLimited;
+    if (s == "offline") return ReleaseCheckStatus::Offline;
+    return ReleaseCheckStatus::Unchecked;
 }
 
 TransactionPhase parse_transaction_phase(const std::string& s) {

@@ -349,6 +349,24 @@ PreflightResult UpdaterEngine::preflight_update(const EvaluatedApp& app) const {
         res.error = "App is not eligible for single-file update: " + app.status_reason;
         return res;
     }
+
+    const UserSettings current_settings = store_.load_settings_readonly();
+    if (app.catalog_entry->support_status == SupportStatus::PilotCandidate &&
+        fs_.exists(store_.paths().settings_file) &&
+        !current_settings.allow_pilot_updates) {
+        res.error = "Blocked: experimental pilot candidate updates require explicit opt-in in Settings";
+        return res;
+    }
+    {
+        auto fr = check_release_freshness(*app.release,
+                                          clock_.now_epoch_seconds(),
+                                          current_settings.cache_lifetime_seconds);
+        if (!fr.fresh) {
+            res.error = fr.reason;
+            return res;
+        }
+    }
+
     if (app.expected_sha256.empty() || !Sha256::is_valid_hex_digest(app.expected_sha256)) {
         res.error = "Missing valid expected SHA-256 digest for release asset";
         return res;
@@ -459,6 +477,26 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
         out.return_to_review = true;
         out.message = "Release or target changed since review; please review again";
         return out;
+    }
+
+    // Recheck release freshness and pilot opt-in immediately before starting a delayed operation!
+    const UserSettings current_settings = store_.load_settings_readonly();
+    if (app.catalog_entry->support_status == SupportStatus::PilotCandidate &&
+        fs_.exists(store_.paths().settings_file) &&
+        !current_settings.allow_pilot_updates) {
+        out.return_to_review = true;
+        out.message = "Experimental pilot candidate updates require explicit opt-in in Settings; returning to Review";
+        return out;
+    }
+    {
+        auto fr = check_release_freshness(*app.release,
+                                          clock_.now_epoch_seconds(),
+                                          current_settings.cache_lifetime_seconds);
+        if (!fr.fresh) {
+            out.return_to_review = true;
+            out.message = "Release metadata is no longer fresh (" + fr.reason + "); returning to Review";
+            return out;
+        }
     }
 
     auto dir_st = store_.ensure_directories();

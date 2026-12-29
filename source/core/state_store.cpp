@@ -1,5 +1,6 @@
 #include "core/state_store.hpp"
 
+#include "core/github_client.hpp"
 #include "core/json.hpp"
 #include "core/path_utils.hpp"
 
@@ -135,6 +136,50 @@ std::string StateStore::preserve_corrupt_file(const std::string& file_path, cons
     return dst;
 }
 
+UserSettings StateStore::load_settings_readonly() const {
+    UserSettings def;
+    if (!fs_.exists(paths_.settings_file)) return def;
+
+    std::string raw;
+    if (!fs_.read_all(paths_.settings_file, raw).ok) return def;
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object() ||
+        !parsed.value.get("schema_version") ||
+        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
+        return def;
+    }
+
+    const auto& obj = parsed.value;
+    if (const auto* cl = obj.get("cache_lifetime_seconds"); cl && cl->is_int() && cl->as_int() >= 300) {
+        def.cache_lifetime_seconds = cl->as_int();
+    }
+    const auto* ap = obj.get("allow_pilot_updates");
+    const auto* consent = obj.get("pilot_updates_explicit_consent");
+    if (ap && ap->is_bool() && consent && consent->is_bool() && consent->as_bool()) {
+        def.allow_pilot_updates = ap->as_bool();
+        def.pilot_updates_explicit_consent = ap->as_bool();
+    } else {
+        def.allow_pilot_updates = false;
+        def.pilot_updates_explicit_consent = false;
+    }
+    if (const auto* ig = obj.get("ignored_app_ids"); ig && ig->is_array()) {
+        for (const auto& item : ig->as_array()) {
+            if (item.is_string() && !item.as_string().empty()) {
+                def.ignored_app_ids.push_back(item.as_string());
+            }
+        }
+    }
+    if (const auto* sk = obj.get("skipped_releases"); sk && sk->is_object()) {
+        for (const auto& kv : sk->as_object()) {
+            if (kv.second.is_string() && !kv.second.as_string().empty()) {
+                def.skipped_releases[kv.first] = kv.second.as_string();
+            }
+        }
+    }
+    return def;
+}
+
 UserSettings StateStore::load_settings(std::vector<std::string>* warnings) {
     UserSettings def;
     if (!fs_.exists(paths_.settings_file)) return def;
@@ -159,9 +204,23 @@ UserSettings StateStore::load_settings(std::vector<std::string>* warnings) {
     if (const auto* cl = obj.get("cache_lifetime_seconds"); cl && cl->is_int() && cl->as_int() >= 300) {
         def.cache_lifetime_seconds = cl->as_int();
     }
-    if (const auto* ap = obj.get("allow_pilot_updates"); ap && ap->is_bool()) {
+
+    // Legacy v0.1.0 settings.json could contain an auto-saved allow_pilot_updates=true without recorded consent.
+    // Require one explicit opt-in while preserving all other settings.
+    const auto* ap = obj.get("allow_pilot_updates");
+    const auto* consent = obj.get("pilot_updates_explicit_consent");
+    if (ap && ap->is_bool() && consent && consent->is_bool() && consent->as_bool()) {
         def.allow_pilot_updates = ap->as_bool();
+        def.pilot_updates_explicit_consent = ap->as_bool();
+    } else {
+        def.allow_pilot_updates = false;
+        def.pilot_updates_explicit_consent = false;
+        if (ap && ap->is_bool() && ap->as_bool() && warnings) {
+            warnings->push_back(
+                "Experimental pilot updates now require explicit opt-in in Settings (other settings preserved)");
+        }
     }
+
     if (const auto* ig = obj.get("ignored_app_ids"); ig && ig->is_array()) {
         for (const auto& item : ig->as_array()) {
             if (item.is_string() && !item.as_string().empty()) {
@@ -187,6 +246,7 @@ platform::FsStatus StateStore::save_settings(const UserSettings& settings) {
     obj.set("schema_version", kCurrentSchemaVersion);
     obj.set("cache_lifetime_seconds", settings.cache_lifetime_seconds);
     obj.set("allow_pilot_updates", settings.allow_pilot_updates);
+    obj.set("pilot_updates_explicit_consent", settings.pilot_updates_explicit_consent);
 
     JsonValue ig = JsonValue::make_array();
     for (const auto& id : settings.ignored_app_ids) ig.push_back(id);
@@ -199,7 +259,8 @@ platform::FsStatus StateStore::save_settings(const UserSettings& settings) {
     return fs_.write_file_atomic_sync(paths_.settings_file, obj.dump(2) + "\n");
 }
 
-std::map<std::string, CachedRelease> StateStore::load_cache(std::vector<std::string>* warnings) {
+std::map<std::string, CachedRelease> StateStore::load_cache(std::vector<std::string>* warnings,
+                                                            int64_t cache_lifetime_seconds) {
     std::map<std::string, CachedRelease> out;
     if (!fs_.exists(paths_.cache_file)) return out;
 
@@ -218,6 +279,8 @@ std::map<std::string, CachedRelease> StateStore::load_cache(std::vector<std::str
     const auto* repos = parsed.value.get("releases");
     if (!repos || !repos->is_object()) return out;
 
+    const int64_t now = clock_.now_epoch_seconds();
+
     for (const auto& kv : repos->as_object()) {
         const auto& r = kv.second;
         if (!r.is_object()) continue;
@@ -230,10 +293,32 @@ std::map<std::string, CachedRelease> StateStore::load_cache(std::vector<std::str
         cr.body_plain = r.get("body_plain") ? r.get("body_plain")->as_string_or("") : "";
         cr.published_at = r.get("published_at") ? r.get("published_at")->as_string_or("") : "";
         cr.checked_at_epoch = r.get("checked_at_epoch") ? r.get("checked_at_epoch")->as_int(0) : 0;
+        cr.last_attempt_epoch = r.get("last_attempt_epoch")
+            ? r.get("last_attempt_epoch")->as_int(cr.checked_at_epoch)
+            : cr.checked_at_epoch;
         cr.etag = r.get("etag") ? r.get("etag")->as_string_or("") : "";
+        cr.error_message = r.get("error_message") ? r.get("error_message")->as_string_or("") : "";
         cr.rate_limit_reset_epoch = r.get("rate_limit_reset_epoch") ? r.get("rate_limit_reset_epoch")->as_int(0) : 0;
         cr.rate_limit_remaining = r.get("rate_limit_remaining") ? static_cast<int>(r.get("rate_limit_remaining")->as_int(-1)) : -1;
-        cr.status = cr.tag_name.empty() ? ReleaseCheckStatus::Unchecked : ReleaseCheckStatus::Cached;
+
+        if (const auto* st_val = r.get("status"); st_val && st_val->is_string() && !st_val->as_string().empty()) {
+            cr.status = parse_release_check_status(st_val->as_string());
+        } else {
+            cr.status = cr.tag_name.empty() ? ReleaseCheckStatus::Unchecked : ReleaseCheckStatus::Cached;
+        }
+
+        // Compute freshness at load time; never upgrade stale/failed/rate-limited/expired/future entries to Cached!
+        if (!cr.tag_name.empty()) {
+            auto fr = check_release_freshness(cr, now, cache_lifetime_seconds);
+            if (fr.fresh) {
+                cr.status = ReleaseCheckStatus::Cached;
+            } else {
+                cr.status = fr.effective_status;
+                if (cr.error_message.empty() && !fr.reason.empty()) {
+                    cr.error_message = fr.reason;
+                }
+            }
+        }
 
         if (const auto* assets = r.get("assets"); assets && assets->is_array()) {
             for (const auto& a : assets->as_array()) {
@@ -270,7 +355,10 @@ platform::FsStatus StateStore::save_cache(const std::map<std::string, CachedRele
         r.set("body_plain", cr.body_plain);
         r.set("published_at", cr.published_at);
         r.set("checked_at_epoch", cr.checked_at_epoch);
+        r.set("last_attempt_epoch", cr.last_attempt_epoch);
         r.set("etag", cr.etag);
+        r.set("status", serialize_release_check_status(cr.status));
+        r.set("error_message", cr.error_message);
         r.set("rate_limit_reset_epoch", cr.rate_limit_reset_epoch);
         r.set("rate_limit_remaining", cr.rate_limit_remaining);
 

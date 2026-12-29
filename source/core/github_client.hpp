@@ -40,6 +40,17 @@ bool parse_github_release_json(const std::string& repo_key,
 // Rejects source archives, ambiguous matches, wrong package types, and size-limit violations.
 AssetMatchResult match_release_asset(const CatalogEntry& entry, const CachedRelease& release);
 
+// Evaluate whether cached release metadata is fresh and valid for starting a new install.
+// Rejects missing, future (clock rollback), expired (age >= lifetime), stale, failed, or unresolved rate-limited metadata.
+struct FreshnessResult {
+    bool fresh = false;
+    ReleaseCheckStatus effective_status = ReleaseCheckStatus::Unchecked;
+    std::string reason;
+};
+FreshnessResult check_release_freshness(const CachedRelease& release,
+                                        int64_t now_epoch,
+                                        int64_t cache_lifetime_seconds);
+
 // Returns the approved HTTPS download hosts for GitHub releases.
 std::vector<std::string> approved_github_download_hosts();
 

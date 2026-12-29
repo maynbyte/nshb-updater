@@ -24,7 +24,8 @@ struct SimulatedPowerLoss : public std::runtime_error {
 EvaluatedApp build_ready_ftpd_standard(const std::string& sd_root,
                                        IFileSystem& fs,
                                        const Catalog& cat,
-                                       const std::string& new_bytes) {
+                                       const std::string& new_bytes,
+                                       int64_t now_epoch = 1766832000) {
     ScanOptions sopts;
     sopts.sd_root = sd_root;
     auto scan = scan_installed_nros(fs, sopts);
@@ -34,6 +35,8 @@ EvaluatedApp build_ready_ftpd_standard(const std::string& sd_root,
     rel.repo_key = "mtheall/ftpd";
     rel.release_id = 12345;
     rel.tag_name = "v3.2.1";
+    rel.checked_at_epoch = now_epoch;
+    rel.last_attempt_epoch = now_epoch;
     rel.status = ReleaseCheckStatus::Fresh;
     ReleaseAsset a;
     a.asset_id = 67890;
@@ -44,7 +47,9 @@ EvaluatedApp build_ready_ftpd_standard(const std::string& sd_root,
     rel.assets.push_back(a);
 
     UserSettings settings;
-    auto evals = evaluate_inventory(scan.entries, cat, {{"mtheall/ftpd", rel}}, settings);
+    settings.allow_pilot_updates = true;
+    settings.pilot_updates_explicit_consent = true;
+    auto evals = evaluate_inventory(scan.entries, cat, {{"mtheall/ftpd", rel}}, settings, now_epoch);
     for (const auto& e : evals) {
         if (e.installed.app_id == "ftpd-pro") return e;
     }

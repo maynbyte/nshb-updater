@@ -213,7 +213,8 @@ struct CachedRelease {
     bool is_draft = false;
     bool is_prerelease = false;
     std::vector<ReleaseAsset> assets;
-    int64_t checked_at_epoch = 0;
+    int64_t checked_at_epoch = 0;      // Last successful validation (HTTP 200 or 304)
+    int64_t last_attempt_epoch = 0;    // Last check attempt (success or failure)
     std::string etag;
     ReleaseCheckStatus status = ReleaseCheckStatus::Unchecked;
     std::string error_message;
@@ -277,7 +278,8 @@ struct UserSettings {
     int64_t cache_lifetime_seconds = 6 * 3600; // 6 hours default
     std::vector<std::string> ignored_app_ids;
     std::map<std::string, std::string> skipped_releases; // app_id -> tag_name
-    bool allow_pilot_updates = true; // pilot candidates can be enabled for testing
+    bool allow_pilot_updates = false;                    // Requires explicit user opt-in
+    bool pilot_updates_explicit_consent = false;         // Distinguishes explicit opt-in from legacy v0.1.0 default
 };
 
 std::string to_string(SupportStatus s);
@@ -287,12 +289,14 @@ std::string to_string(ScanStatus s);
 std::string to_string(MatchStatus m);
 std::string to_string(EligibilityStatus e);
 std::string to_string(ReleaseCheckStatus s);
+std::string serialize_release_check_status(ReleaseCheckStatus s);
 std::string to_string(TransactionPhase p);
 std::string to_string(TransactionKind k);
 
 SupportStatus parse_support_status(const std::string& s);
 PackageType parse_package_type(const std::string& s);
 VersionFormat parse_version_format(const std::string& s);
+ReleaseCheckStatus parse_release_check_status(const std::string& s);
 TransactionPhase parse_transaction_phase(const std::string& s);
 TransactionKind parse_transaction_kind(const std::string& s);
 

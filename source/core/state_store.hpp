@@ -46,10 +46,12 @@ public:
 
     // Settings
     UserSettings load_settings(std::vector<std::string>* warnings = nullptr);
+    UserSettings load_settings_readonly() const;
     platform::FsStatus save_settings(const UserSettings& settings);
 
     // Release cache
-    std::map<std::string, CachedRelease> load_cache(std::vector<std::string>* warnings = nullptr);
+    std::map<std::string, CachedRelease> load_cache(std::vector<std::string>* warnings = nullptr,
+                                                    int64_t cache_lifetime_seconds = 6 * 3600);
     platform::FsStatus save_cache(const std::map<std::string, CachedRelease>& cache);
 
     // Transaction history

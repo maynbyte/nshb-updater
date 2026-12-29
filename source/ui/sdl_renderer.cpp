@@ -703,6 +703,9 @@ void SdlRenderer::render_grid_screen(const AppController& controller) {
             std::string author = app.installed.metadata.author.empty()
                 ? "Unknown author"
                 : app.installed.metadata.author;
+            if (app.catalog_entry && app.catalog_entry->support_status == core::SupportStatus::PilotCandidate) {
+                author += " • Experimental pilot";
+            }
             draw_text(tx, cy + 42, FontSize::Small, kMuted, author, tw);
 
             // Relative path (subtle)
@@ -787,7 +790,9 @@ void SdlRenderer::render_review_modal(const AppController& controller) {
         const auto& a = *r.app;
         draw_app_icon(controller, a.installed, px, py, 76);
 
-        draw_text(px + 92, py, FontSize::Small, kAccent, "SINGLE-FILE UPDATE REVIEW");
+        bool is_pilot = a.catalog_entry && a.catalog_entry->support_status == core::SupportStatus::PilotCandidate;
+        draw_text(px + 92, py, FontSize::Small, is_pilot ? Color{251, 191, 36, 255} : kAccent,
+                  is_pilot ? "EXPERIMENTAL PILOT UPDATE REVIEW (UNVERIFIED ON HARDWARE)" : "SINGLE-FILE UPDATE REVIEW");
         draw_text(px + 92, py + 20, FontSize::Title, kText, app_display_name(a), inner_w - 240);
         draw_text(px + 92, py + 54, FontSize::Small, kMuted, a.installed.original_path, inner_w - 110);
 

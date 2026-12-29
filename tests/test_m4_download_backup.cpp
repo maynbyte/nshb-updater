@@ -18,7 +18,8 @@ EvaluatedApp make_ready_ftpd(const std::string& sd_root,
                              const Catalog& cat,
                              const std::string& new_nro_bytes,
                              const std::string& advertised_sha,
-                             uint64_t advertised_size) {
+                             uint64_t advertised_size,
+                             int64_t now_epoch = 1766832000) {
     ScanOptions sopts;
     sopts.sd_root = sd_root;
     auto scan = scan_installed_nros(fs, sopts);
@@ -28,6 +29,8 @@ EvaluatedApp make_ready_ftpd(const std::string& sd_root,
     rel.repo_key = "mtheall/ftpd";
     rel.release_id = 999;
     rel.tag_name = "v3.2.1";
+    rel.checked_at_epoch = now_epoch;
+    rel.last_attempt_epoch = now_epoch;
     rel.status = ReleaseCheckStatus::Fresh;
     ReleaseAsset a;
     a.asset_id = 888;
@@ -39,7 +42,9 @@ EvaluatedApp make_ready_ftpd(const std::string& sd_root,
 
     (void)new_nro_bytes;
     UserSettings settings;
-    auto evals = evaluate_inventory(scan.entries, cat, {{"mtheall/ftpd", rel}}, settings);
+    settings.allow_pilot_updates = true;
+    settings.pilot_updates_explicit_consent = true;
+    auto evals = evaluate_inventory(scan.entries, cat, {{"mtheall/ftpd", rel}}, settings, now_epoch);
     return evals.at(0);
 }
 
