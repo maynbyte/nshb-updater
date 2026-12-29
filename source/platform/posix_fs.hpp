@@ -9,6 +9,7 @@ namespace nshb::platform {
 // POSIX filesystem adapter compatible with both Linux/WSL desktop and Nintendo Switch (libnx newlib).
 class PosixFileSystem : public IFileSystem {
 public:
+    FsStatus check_exists(const std::string& path, bool& present) const override;
     bool exists(const std::string& path) const override;
     bool is_directory(const std::string& path) const override;
     bool is_regular_file(const std::string& path) const override;

@@ -29,6 +29,13 @@ bool stat_no_follow(const std::string& path, struct stat& st) {
 
 } // namespace
 
+FsStatus PosixFileSystem::check_exists(const std::string& path, bool& present) const {
+    struct stat st {};
+    present = stat_no_follow(path, st);
+    if (!present && errno != ENOENT) return FsStatus::fail(errno_msg("stat(" + path + ")"));
+    return FsStatus::success();
+}
+
 bool PosixFileSystem::exists(const std::string& path) const {
     struct stat st {};
     return stat_no_follow(path, st);
@@ -239,10 +246,9 @@ FsStatus PosixFileSystem::write_file_atomic_sync(const std::string& path, const 
     }
 
     auto rn = rename_file(tmp_path, path);
-    if (!rn.ok) {
-        ::unlink(tmp_path.c_str());
-        return rn;
-    }
+    // A failed replacement may have already unlinked the previous file on Switch.
+    // Preserve the synced temporary file for startup recovery.
+    if (!rn.ok) return rn;
 
 #ifndef __SWITCH__
     // Best-effort directory sync on POSIX filesystems to make rename durable.
@@ -271,7 +277,7 @@ FsStatus PosixFileSystem::copy_file_sync(const std::string& src, const std::stri
         return FsStatus::fail(errno_msg("open(" + src + ")"));
     }
 
-    int out_fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int out_fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (out_fd < 0) {
         int e = errno;
         ::close(in_fd);
@@ -368,7 +374,7 @@ FsStatus PosixFileSystem::open_write_stream(
         if (!dir_st.ok) return dir_st;
     }
 
-    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) {
         return FsStatus::fail(errno_msg("open(" + path + ")"));
     }

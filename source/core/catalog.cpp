@@ -331,19 +331,22 @@ void Catalog::match_inventory(const platform::IFileSystem& fs,
             continue;
         }
 
-        // Compute SHA-256 lazily if any catalog entry has known_sha256 and we don't have it yet
-        bool need_hash = false;
+        // Metadata alone can settle an exact match. Retain the digest fallback for
+        // renamed builds and any competing rule that could become a strong match.
+        bool definite = false;
+        bool competing_digest = false;
+        bool has_digests = false;
         for (const auto& rule : entries_) {
-            if (!rule.identity.known_sha256.empty()) {
-                need_hash = true;
-                break;
-            }
+            const bool pinned = !rule.identity.known_sha256.empty();
+            has_digests |= pinned;
+            if (!matches_any_exact_ci(inst.filename, rule.expected_filenames) ||
+                !matches_allowed_location(inst.normalized_key, rule.allowed_locations)) continue;
+            if (is_strong_match(evaluate_entry_against_rule(inst, rule))) definite = true;
+            else if (pinned) competing_digest = true;
         }
-        if (need_hash && inst.sha256.empty()) {
+        if (inst.sha256.empty() && has_digests && (!definite || competing_digest)) {
             std::string h;
-            if (compute_file_sha256(fs, inst.original_path, h)) {
-                inst.sha256 = std::move(h);
-            }
+            if (compute_file_sha256(fs, inst.original_path, h)) inst.sha256 = std::move(h);
         }
 
         std::vector<std::pair<const CatalogEntry*, IdentityEvaluation>> strong_matches;
@@ -369,12 +372,12 @@ void Catalog::match_inventory(const platform::IFileSystem& fs,
             if (rule->support_status == SupportStatus::SelfExcluded) {
                 inst.match_status = MatchStatus::SelfExcluded;
                 inst.ownership = OwnershipStatus::VerifiedCatalog;
-                inst.match_reason = "Updater itself is excluded from self-modification in v0.1.0";
+                inst.match_reason = "Updater itself is excluded from self-modification";
             } else if (rule->support_status == SupportStatus::InfoOnly) {
                 inst.match_status = MatchStatus::InfoOnly;
                 inst.ownership = OwnershipStatus::VerifiedCatalog;
                 inst.match_reason = rule->notes.empty()
-                    ? "Information only in v0.1.0 (not replaced by updater)"
+                    ? "Information only (not replaced by updater)"
                     : rule->notes;
             } else {
                 inst.match_status = MatchStatus::Matched;

@@ -124,11 +124,11 @@ public:
                                        const CancelCheckCallback& is_canceled = nullptr);
 
     // Verify all backups in index against actual files and SHA-256 digests.
-    std::vector<BackupRecord> list_verified_backups();
+    std::vector<BackupRecord> list_verified_backups(std::vector<std::string>* warnings = nullptr);
 
 private:
-    std::string make_transaction_id(const std::string& app_id);
-    void prune_old_backups_safe(const std::string& app_id, const std::string& protected_backup_path);
+    std::string make_transaction_id(const std::string& app_id, const std::vector<BackupRecord>& backups);
+    void prune_old_backups_safe(const TransactionRecord& current);
 
     platform::IFileSystem& fs_;
     platform::IHttpClient& http_;

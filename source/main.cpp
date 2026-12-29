@@ -61,6 +61,9 @@ int main(int argc, char* argv[]) {
     controller.initialize();
 
 #ifdef __SWITCH__
+    controller.set_cancel_poll([&runtime]() {
+        return runtime.poll_button() == nshb::platform::Button::B;
+    });
     auto redraw = [&]() {
         renderer->render(controller, runtime.is_docked());
     };

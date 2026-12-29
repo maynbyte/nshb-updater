@@ -44,7 +44,7 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
 
         if (entry.match_status == MatchStatus::SelfExcluded) {
             eval.eligibility = EligibilityStatus::Blocked;
-            eval.status_reason = "NSHB Updater cannot replace itself in v0.1.0";
+            eval.status_reason = "NSHB Updater cannot replace itself";
             results.push_back(std::move(eval));
             continue;
         }
@@ -155,7 +155,7 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
             continue;
         }
 
-        // RemoteNewer: Match exact reviewed asset and verify v0.1.0 install policy
+        // RemoteNewer: Match exact reviewed asset and verify the install policy
         AssetMatchResult asset_res = match_release_asset(rule, rel);
         if (!asset_res.ok) {
             eval.eligibility = EligibilityStatus::NewReleaseFound;
@@ -170,7 +170,7 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
 
         if (rule.asset_rule.package_type != PackageType::Nro || !rule.allow_update_in_v01) {
             eval.eligibility = EligibilityStatus::NewReleaseFound;
-            eval.status_reason = "Blocked: packaging/rule not enabled for automatic replacement in v0.1.0";
+            eval.status_reason = "Blocked: packaging/rule not enabled for automatic replacement";
             results.push_back(std::move(eval));
             continue;
         }

@@ -17,6 +17,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nshb::ui {
@@ -62,6 +63,8 @@ struct ReviewContext {
     std::optional<core::BackupRecord> backup;
     core::PreflightResult preflight;
     bool confirm_focused = false; // ALWAYS defaults to false (Cancel)
+    static constexpr int visible_lines = 7;
+    std::vector<std::string> notes;
     int notes_scroll_line = 0;
 };
 
@@ -94,6 +97,9 @@ struct SettingsRow {
 
 class AppController {
 public:
+    // Poll from transfer checkpoints while the synchronous operation owns the main loop.
+    void set_cancel_poll(std::function<bool()> poll) { cancel_poll_ = std::move(poll); }
+
     using RedrawCallback = std::function<void()>;
 
     AppController(platform::IFileSystem& fs,
@@ -141,6 +147,7 @@ public:
     const std::vector<core::TransactionRecord>& history() const { return history_; }
     const std::vector<core::BackupRecord>& backups() const { return backups_; }
     bool history_focus_backups() const { return history_focus_backups_; }
+    size_t first_visible_row(size_t capacity) const;
     int history_selected_index() const { return history_selected_index_; }
     std::vector<SettingsRow> settings_rows() const;
     int settings_selected_index() const { return settings_selected_index_; }
@@ -163,6 +170,7 @@ private:
     void cycle_tab(int delta);
     void cycle_filter();
     void cycle_cache_lifetime(int delta);
+    void commit_settings(core::UserSettings next, const std::string& message);
 
     platform::IFileSystem& fs_;
     platform::IHttpClient& http_;
@@ -193,6 +201,7 @@ private:
     int settings_selected_index_ = 0;
     int64_t last_check_epoch_ = 0;
 
+    std::function<bool()> cancel_poll_;
     ReviewContext review_;
     ProgressContext progress_;
     std::string status_banner_;

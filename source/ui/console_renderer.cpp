@@ -144,8 +144,11 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
             } else {
                 out << "   Status:      " << r.preflight.error << "\n";
             }
-            if (a.release && !a.release->body_plain.empty()) {
-                out << "   Notes:\n     " << a.release->body_plain.substr(0, 300) << "\n";
+            out << "   Notes [Up/Down]:\n";
+            for (int row = 0; row < ReviewContext::visible_lines; ++row) {
+                size_t i = r.notes_scroll_line + row;
+                if (i >= r.notes.size()) break;
+                out << "     " << r.notes[i] << "\n";
             }
         }
         out << "\n   Action: "
@@ -173,7 +176,8 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
             if (bks.empty()) {
                 out << " (No verified backups yet)\n";
             }
-            for (size_t i = 0; i < bks.size(); ++i) {
+            const size_t bks_start = controller.first_visible_row(10);
+            for (size_t i = bks_start; i < bks.size() && i < bks_start + 10; ++i) {
                 const auto& b = bks[i];
                 out << (static_cast<int>(i) == controller.history_selected_index() ? " > " : "   ")
                     << b.display_name << " v" << b.version << " [" << (b.verified ? "VERIFIED" : "INVALID") << "]\n"
@@ -184,7 +188,8 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
             if (hist.empty()) {
                 out << " (No transactions recorded yet)\n";
             }
-            for (size_t i = 0; i < hist.size(); ++i) {
+            const size_t hist_start = controller.first_visible_row(10);
+            for (size_t i = hist_start; i < hist.size() && i < hist_start + 10; ++i) {
                 const auto& h = hist[hist.size() - 1 - i];
                 out << (static_cast<int>(i) == controller.history_selected_index() ? " > " : "   ")
                     << core::to_string(h.kind) << " " << h.app_id << " (" << h.old_version << " -> " << h.new_version
@@ -195,7 +200,8 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
         }
     } else if (controller.active_screen() == Screen::Settings) {
         auto rows = controller.settings_rows();
-        for (size_t i = 0; i < rows.size(); ++i) {
+        const size_t rows_start = controller.first_visible_row(10);
+        for (size_t i = rows_start; i < rows.size() && i < rows_start + 10; ++i) {
             out << (static_cast<int>(i) == controller.settings_selected_index() ? " > " : "   ")
                 << rows[i].label << ": " << rows[i].value << " (" << rows[i].action_hint << ")\n";
         }

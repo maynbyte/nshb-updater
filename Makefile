@@ -27,7 +27,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 APP_TITLE   := NSHB Updater
 APP_AUTHOR  := maynbyte
-APP_VERSION := 0.1.0
+APP_VERSION := 0.1.2
 
 TARGET      := NSHB-Updater
 BUILD       := build

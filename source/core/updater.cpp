@@ -84,10 +84,28 @@ UpdaterEngine::UpdaterEngine(platform::IFileSystem& fs,
       catalog_(catalog),
       config_(std::move(config)) {}
 
-std::string UpdaterEngine::make_transaction_id(const std::string& app_id) {
-    ++tx_counter_;
-    return "tx_" + std::to_string(clock_.now_epoch_seconds()) + "_" +
-           std::to_string(tx_counter_) + "_" + sanitize_id_token(app_id);
+std::string UpdaterEngine::make_transaction_id(const std::string& app_id,
+                                               const std::vector<BackupRecord>& backups) {
+    const auto prefix = "tx_" + std::to_string(clock_.now_epoch_seconds()) + "_";
+    const auto token = sanitize_id_token(app_id);
+    // Clocks repeat across launches. Skip both indexed IDs and orphan files.
+    for (int attempt = 0; attempt < 4096; ++attempt) {
+        const auto id = prefix + std::to_string(++tx_counter_) + "_" + token;
+        const auto path = path_join(store_.paths().backups_dir, token + "_" + id + ".nro");
+        if (std::any_of(backups.begin(), backups.end(), [&](const BackupRecord& b) {
+            return b.backup_id == id || make_sd_path_key(b.backup_file_path) == make_sd_path_key(path);
+        })) continue;
+        bool used = false;
+        if (!fs_.check_exists(path, used).ok) return {};
+        if (used) continue;
+        for (const auto* suffix : {".staged.nro", ".old.nro", ".suspect.nro",
+                                   ".restore_staged.nro", ".restore_old.nro", ".restore_suspect.nro"}) {
+            if (!fs_.check_exists(path_join(store_.paths().staging_dir, id + suffix), used).ok) return {};
+            if (used) break;
+        }
+        if (!used) return id;
+    }
+    return {};
 }
 
 RecoveryReport UpdaterEngine::recover_on_startup() {
@@ -129,6 +147,15 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
 
     report.had_pending_journal = true;
 
+    if (!jl.valid && jl.temporary) {
+        // Never quarantine the wrong file or overwrite ambiguous recovery evidence.
+        report.writes_blocked = writes_blocked_ = true;
+        report.recovered_cleanly = false;
+        report.summary = writes_blocked_reason_ = jl.error + ". Check journal.json.tmp and docs/RECOVERY.md";
+        report.manual_recovery_paths = {store_.paths().journal_file, store_.paths().journal_file + ".tmp",
+                                        store_.paths().staging_dir, store_.paths().backups_dir};
+        return report;
+    }
     if (!jl.valid) {
         std::string preserved_path;
         std::string marker_err;
@@ -204,7 +231,9 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
         return true;
     };
 
-    const bool target_exists = fs_.exists(rec.target_path);
+    bool target_exists = false;
+    auto target_status = fs_.check_exists(rec.target_path, target_exists);
+    if (!target_status.ok) return finish_blocked(target_status.error, false);
     std::string target_hash;
     const bool target_hashed = target_exists && compute_file_sha256(fs_, rec.target_path, target_hash);
 
@@ -506,7 +535,17 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     }
 
     const int64_t now = clock_.now_epoch_seconds();
-    const std::string tx_id = make_transaction_id(approval.app_id);
+    std::vector<BackupRecord> backups;
+    auto index_status = store_.read_backup_index(backups);
+    if (!index_status.ok) {
+        out.message = index_status.error;
+        return out;
+    }
+    const std::string tx_id = make_transaction_id(approval.app_id, backups);
+    if (tx_id.empty()) {
+        out.message = "Cannot allocate an unused backup and staging filename";
+        return out;
+    }
 
     TransactionRecord rec;
     rec.transaction_id = tx_id;
@@ -528,6 +567,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     rec.updated_at_epoch = now;
 
     bool journal_owned = false;
+    bool staging_owned = false;
 
     auto fail_after_live_change_blocked = [&](ProgressStage stage,
                                               const std::string& reason,
@@ -556,7 +596,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
 
     auto fail_before_live_change = [&](ProgressStage stage, const std::string& msg, bool canceled = false) {
         std::string cleanup_err;
-        if (fs_.exists(rec.staged_path)) {
+        if (staging_owned && fs_.exists(rec.staged_path)) {
             auto rm = fs_.remove_file(rec.staged_path);
             if (!rm.ok) {
                 cleanup_err = "Failed removing staged file (" + rec.staged_path + "): " + rm.error;
@@ -761,6 +801,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
             return platform::FsStatus::success();
         });
 
+    staging_owned = stream_st.ok;
     if (canceled_flag || dl_resp.canceled || (is_canceled && is_canceled())) {
         return fail_before_live_change(ProgressStage::Download,
                                        "Download canceled; live app untouched", true);
@@ -840,7 +881,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
 
     auto cp_st = fs_.copy_file_sync(rec.target_path, rec.backup_path);
     if (!cp_st.ok) {
-        if (fs_.exists(rec.backup_path)) fs_.remove_file(rec.backup_path);
+        // A failed exclusive create may refer to someone else's existing backup.
         return fail_before_live_change(ProgressStage::Backup,
                                        "Failed to create backup copy: " + cp_st.error);
     }
@@ -863,7 +904,6 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
 
     // Persist backup entry in backups index BEFORE replacing live file
     {
-        auto backups = store_.load_backups();
         BackupRecord b;
         b.backup_id = tx_id;
         b.app_id = approval.app_id;
@@ -1001,7 +1041,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     rec.updated_at_epoch = clock_.now_epoch_seconds();
     store_.append_history(rec);
 
-    prune_old_backups_safe(approval.app_id, rec.backup_path);
+    prune_old_backups_safe(rec);
 
     emit_progress(on_progress, ProgressStage::FinalVerification, StageState::Completed,
                   1, 1, true, "Update verified and complete");
@@ -1136,7 +1176,11 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     }
 
     const int64_t now = clock_.now_epoch_seconds();
-    const std::string tx_id = make_transaction_id(approval.app_id + "_restore");
+    const std::string tx_id = make_transaction_id(approval.app_id + "_restore", {});
+    if (tx_id.empty()) {
+        out.message = "Cannot allocate unused restore staging files";
+        return out;
+    }
 
     TransactionRecord rec;
     rec.transaction_id = tx_id;
@@ -1155,6 +1199,7 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     rec.updated_at_epoch = now;
 
     bool journal_owned = false;
+    bool staging_owned = false;
 
     auto fail_after_live_change_blocked = [&](ProgressStage stage,
                                               const std::string& reason,
@@ -1182,7 +1227,7 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
 
     auto fail_before_live_change = [&](ProgressStage stg, const std::string& msg, bool canceled = false) {
         std::string cleanup_err;
-        if (fs_.exists(rec.staged_path)) {
+        if (staging_owned && fs_.exists(rec.staged_path)) {
             auto rm = fs_.remove_file(rec.staged_path);
             if (!rm.ok) {
                 cleanup_err = "Failed removing staged restore file (" + rec.staged_path + "): " + rm.error;
@@ -1311,6 +1356,7 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
         return fail_before_live_change(ProgressStage::Verification, "Backup SHA-256 verification failed");
     }
     auto cp = fs_.copy_file_sync(backup.backup_file_path, rec.staged_path);
+    staging_owned = cp.ok;
     if (!cp.ok) {
         return fail_before_live_change(ProgressStage::Verification, "Failed staging backup copy: " + cp.error);
     }
@@ -1471,8 +1517,8 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     return out;
 }
 
-std::vector<BackupRecord> UpdaterEngine::list_verified_backups() {
-    auto backups = store_.load_backups();
+std::vector<BackupRecord> UpdaterEngine::list_verified_backups(std::vector<std::string>* warnings) {
+    auto backups = store_.load_backups(warnings);
     for (auto& b : backups) {
         b.verified = false;
         if (!fs_.exists(b.backup_file_path)) continue;
@@ -1488,17 +1534,18 @@ std::vector<BackupRecord> UpdaterEngine::list_verified_backups() {
     return backups;
 }
 
-void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
-                                           const std::string& protected_backup_path) {
+void UpdaterEngine::prune_old_backups_safe(const TransactionRecord& current) {
     if (writes_blocked_ || store_.has_unresolved_recovery()) {
         return;
     }
     const int keep_limit = std::max(1, config_.max_backups_per_app);
-    auto backups = store_.load_backups();
-
+    std::vector<BackupRecord> backups;
+    if (!store_.read_backup_index(backups).ok) return;
+    const auto target = make_sd_path_key(current.target_path);
     std::vector<size_t> app_indices;
     for (size_t i = 0; i < backups.size(); ++i) {
-        if (backups[i].app_id == app_id) {
+        if (backups[i].app_id == current.app_id && backups[i].variant == current.variant &&
+            make_sd_path_key(backups[i].original_target_path) == target) {
             app_indices.push_back(i);
         }
     }
@@ -1506,34 +1553,36 @@ void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
         return;
     }
 
-    // Sort indices newest-first
+    // Keep the just-verified copy even when the clock has moved backwards.
     std::sort(app_indices.begin(), app_indices.end(), [&](size_t a, size_t b) {
-        return backups[a].created_at_epoch > backups[b].created_at_epoch;
+        const auto& x = backups[a];
+        const auto& y = backups[b];
+        if (x.created_at_epoch != y.created_at_epoch) return x.created_at_epoch > y.created_at_epoch;
+        return a > b;
     });
-
     std::vector<bool> drop(backups.size(), false);
-    int kept = 0;
+    int kept = 1;
     for (size_t idx : app_indices) {
         const auto& b = backups[idx];
-        if (b.backup_file_path == protected_backup_path || kept < keep_limit) {
-            kept++;
+        if (b.backup_file_path == current.backup_path) continue;
+        if (kept < keep_limit) {
+            ++kept;
             continue;
-        }
-        if (fs_.exists(b.backup_file_path)) {
-            auto rm = fs_.remove_file(b.backup_file_path);
-            if (!rm.ok) {
-                continue; // Keep index record if file could not be removed
-            }
         }
         drop[idx] = true;
     }
-
     std::vector<BackupRecord> remaining;
-    remaining.reserve(backups.size());
     for (size_t i = 0; i < backups.size(); ++i) {
-        if (!drop[i]) remaining.push_back(std::move(backups[i]));
+        if (!drop[i]) remaining.push_back(backups[i]);
     }
-    (void)store_.save_backups(remaining);
+    // Never delete any bytes if the updated index cannot be persisted.
+    if (!store_.save_backups(remaining).ok) return;
+    for (size_t idx : app_indices) {
+        if (drop[idx] && !fs_.remove_file(backups[idx].backup_file_path).ok) {
+            remaining.push_back(backups[idx]);
+            (void)store_.save_backups(remaining);
+        }
+    }
 }
 
 } // namespace nshb::core

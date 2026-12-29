@@ -4,6 +4,13 @@
 
 > **Hardware Status:** Automated desktop tests (Milestones M1–M5) and cross-compilation checks are implemented. **No Nintendo Switch OLED hardware compatibility or live console update is claimed** until Milestone M6 hardware verification is recorded in [`docs/HARDWARE_RESULTS.md`](docs/HARDWARE_RESULTS.md).
 
+## v0.1.2 changes
+
+- Recover interrupted journal replacements and preserve conflicting evidence. See the [recovery guide](docs/RECOVERY.md) for temporary files and index errors.
+- Keep three backups per app, variant and install path. Existing files survive repeated timestamps. Updates stop if the backup index cannot be read safely.
+- Apply settings only after a successful save. Scroll long lists and release notes with Up/Down. During a download, B requests cancellation at a transfer checkpoint.
+- Skip redundant inventory hashes for unambiguous metadata matches. Update and restore verification still hash actual files.
+
 ## What NSHB Updater Does
 
 NSHB Updater helps players answer three questions before modifying any file on their SD card:

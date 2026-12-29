@@ -8,8 +8,8 @@
 
 namespace nshb::core {
 
-constexpr const char* kAppVersion = "0.1.0";
-constexpr const char* kAppUserAgent = "NSHB-Updater/0.1.0 (+https://github.com/maynbyte/nshb-updater)";
+constexpr const char* kAppVersion = "0.1.2";
+constexpr const char* kAppUserAgent = "NSHB-Updater/0.1.2 (+https://github.com/maynbyte/nshb-updater)";
 constexpr const char* kGitHubApiVersion = "2022-11-28";
 constexpr int kCurrentSchemaVersion = 1;
 
