@@ -72,6 +72,7 @@ struct TransactionOutcome {
     bool writes_blocked = false;
     TransactionRecord record;
     std::string message;
+    std::vector<std::string> manual_recovery_paths;
 };
 
 struct RecoveryReport {
