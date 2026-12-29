@@ -14,6 +14,14 @@ Whenever NSHB Updater launches, it checks for an unresolved recovery lock (`sdmc
 - **Failed offline restore + failed rollback:** Preserves the newer live executable recovery copy (`staging/<tx_id>.restore_old.nro`), the older permanent backup under `backups/`, the staged copy, and `journal.json`, blocks further mutations, and shows exact recovery paths. If final verification fails on a target, NSHB Updater moves the suspect target aside instead of deleting the only copy.
 - **Conflicting evidence or interrupted cleanup:** Preserves **all** copies untouched, keeps writes blocked across restarts, and displays exact file paths for manual inspection.
 
+### Temporary files and backup index errors
+
+A lone, complete `journal.json.tmp` can remain after an interrupted SD card rename. On restart, the updater validates it, moves it back to `journal.json`, and follows normal recovery. If both files exist, the temporary record is incomplete, or the rename fails, the updater preserves the evidence and blocks updates, restores and pruning. Retry on a readable, writable card before manual intervention.
+
+An unreadable or invalid backup index, duplicate file references, or an unfinished `backups/index.json.tmp` stops new updates. Copy the updater data directory to a PC before inspection. For a transient read error, try restarting. For interrupted index writes, compare both index files against the actual backup paths and hashes. Only restore a known good index when you have verified its records. Keep every unmatched backup and both original index files in the PC copy. Never reset the index to an empty list to dismiss an error.
+
+The default retention limit is three backups per app, variant and normalized installation path. A clock reset cannot authorize reusing an existing backup filename. A failed prune can leave extra files on the card.
+
 ## 2. Offline Rollback (In-App)
 
 Offline rollback is independent of Wi-Fi, release cache freshness, and experimental pilot update opt-in settings.
@@ -44,7 +52,7 @@ sdmc:/config/nshb-updater/
 
 ### Manual Restoration & Unlock Steps
 
-1. Open `sdmc:/config/nshb-updater/recovery_required.json` (if present), `journal.json` (if present), any preserved file under `corrupt/`, and `backups/index.json`.
+1. Copy the complete updater data directory to a PC. Inspect any `journal.json.tmp` alongside the active journal. Open `sdmc:/config/nshb-updater/recovery_required.json` (if present), `journal.json` (if present), any preserved file under `corrupt/`, and `backups/index.json`.
 2. Locate the affected app entry and note:
    - `original_target_path` / `target_path` (for example, `sdmc:/switch/ftpd/ftpd.nro`)
    - `backup_file_path` (for example, `sdmc:/config/nshb-updater/backups/ftpd-pro_tx_....nro`)
@@ -55,6 +63,7 @@ sdmc:/config/nshb-updater/
    - **Windows PowerShell:** `Get-FileHash <file_path> -Algorithm SHA256`
 4. Confirm the file you want at `original_target_path` matches its expected SHA-256. If needed, **copy** (do not delete) the verified backup or recovery file over `original_target_path` and re-hash `original_target_path`.
 5. Only after confirming `original_target_path` has the verified executable bytes:
+   - If two journals exist, verify each affected target first. Archive any `journal.json.tmp` off the card after verification.
    - Delete `sdmc:/config/nshb-updater/recovery_required.json` (if present).
    - Delete `sdmc:/config/nshb-updater/journal.json` (if present).
    - Optionally delete leftover `.staged.nro`, `.old.nro`, `.restore_staged.nro`, `.restore_old.nro`, or `.suspect.nro` files inside `sdmc:/config/nshb-updater/staging/`.

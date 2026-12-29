@@ -65,8 +65,6 @@ void AppController::initialize() {
     recovery_report_ = updater_.recover_on_startup();
     if (recovery_report_.had_pending_journal) {
         status_banner_ = recovery_report_.summary;
-    } else if (!warnings.empty()) {
-        status_banner_ = warnings[0];
     }
 
     last_check_epoch_ = 0;
@@ -77,7 +75,8 @@ void AppController::initialize() {
     }
 
     history_ = store_.load_history();
-    backups_ = updater_.list_verified_backups();
+    backups_ = updater_.list_verified_backups(&warnings);
+    if (!warnings.empty() && !recovery_report_.had_pending_journal) status_banner_ = warnings.back();
 
     rescan_offline();
 }
@@ -254,34 +253,43 @@ std::vector<SettingsRow> AppController::settings_rows() const {
     return rows;
 }
 
-void AppController::toggle_ignore_app(const std::string& app_id) {
-    if (app_id.empty()) return;
-    auto it = std::find(settings_.ignored_app_ids.begin(), settings_.ignored_app_ids.end(), app_id);
-    if (it != settings_.ignored_app_ids.end()) {
-        settings_.ignored_app_ids.erase(it);
-        status_banner_ = "Removed " + app_id + " from ignored apps";
-    } else {
-        settings_.ignored_app_ids.push_back(app_id);
-        status_banner_ = "Ignored " + app_id + " (undo anytime in Settings)";
+void AppController::commit_settings(core::UserSettings next, const std::string& message) {
+    auto st = store_.save_settings(next);
+    if (!st.ok) {
+        status_banner_ = "Settings not saved: " + st.error;
+        return;
     }
-    store_.save_settings(settings_);
+    settings_ = std::move(next);
+    status_banner_ = message;
     rebuild_evaluated_apps();
     clamp_selection();
 }
 
+void AppController::toggle_ignore_app(const std::string& app_id) {
+    if (app_id.empty()) return;
+    auto next = settings_;
+    auto& ids = next.ignored_app_ids;
+    auto it = std::find(ids.begin(), ids.end(), app_id);
+    if (it != ids.end()) {
+        ids.erase(it);
+        commit_settings(std::move(next), "Removed " + app_id + " from ignored apps");
+    } else {
+        ids.push_back(app_id);
+        commit_settings(std::move(next), "Ignored " + app_id + " (undo anytime in Settings)");
+    }
+}
+
 void AppController::toggle_skip_release(const std::string& app_id, const std::string& tag) {
     if (app_id.empty() || tag.empty()) return;
-    auto it = settings_.skipped_releases.find(app_id);
-    if (it != settings_.skipped_releases.end() && it->second == tag) {
-        settings_.skipped_releases.erase(it);
-        status_banner_ = "Un-skipped release " + tag + " for " + app_id;
+    auto next = settings_;
+    auto it = next.skipped_releases.find(app_id);
+    if (it != next.skipped_releases.end() && it->second == tag) {
+        next.skipped_releases.erase(it);
+        commit_settings(std::move(next), "Un-skipped release " + tag + " for " + app_id);
     } else {
-        settings_.skipped_releases[app_id] = tag;
-        status_banner_ = "Skipped release " + tag + " for " + app_id + " (undo in Settings)";
+        next.skipped_releases[app_id] = tag;
+        commit_settings(std::move(next), "Skipped release " + tag + " for " + app_id + " (undo in Settings)");
     }
-    store_.save_settings(settings_);
-    rebuild_evaluated_apps();
-    clamp_selection();
 }
 
 void AppController::open_update_review(const core::EvaluatedApp& app) {
@@ -289,6 +297,28 @@ void AppController::open_update_review(const core::EvaluatedApp& app) {
     review_ = ReviewContext{};
     review_.is_restore = false;
     review_.app = app;
+    // Keep both renderers and controller bounds on the same wrapped lines.
+    const auto& body = app.release && !app.release->body_plain.empty()
+        ? app.release->body_plain : app.status_reason;
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t end = body.find('\n', pos);
+        if (end == std::string::npos) end = body.size();
+        if (end == pos) review_.notes.emplace_back();
+        while (pos < end) {
+            size_t cut = std::min(end, pos + 32);
+            if (cut < end) {
+                auto space = body.rfind(' ', cut);
+                if (space != std::string::npos && space > pos) cut = space;
+                while (cut > pos && (static_cast<unsigned char>(body[cut]) & 0xc0) == 0x80) --cut;
+                if (cut == pos) cut = std::min(end, pos + 32);
+            }
+            review_.notes.push_back(body.substr(pos, cut - pos));
+            pos = cut;
+            if (pos < end && body[pos] == ' ') ++pos;
+        }
+        pos = end + 1;
+    }
     review_.confirm_focused = false; // ALWAYS default to Cancel!
     if (app.eligibility == core::EligibilityStatus::ReadyToInstall) {
         review_.preflight = updater_.preflight_update(app);
@@ -359,7 +389,9 @@ void AppController::start_confirmed_operation(const RedrawCallback& on_progress_
     };
 
     auto is_canceled = [&]() -> bool {
-        return progress_.cancel_requested && progress_.cancel_allowed;
+        if (!progress_.cancel_allowed) return false;
+        if (cancel_poll_ && cancel_poll_()) progress_.cancel_requested = true;
+        return progress_.cancel_requested;
     };
 
     core::TransactionOutcome outcome = review_.is_restore
@@ -414,12 +446,16 @@ void AppController::cycle_cache_lifetime(int delta) {
             break;
         }
     }
-    int next = std::clamp(cur + delta, 0, 3);
-    settings_.cache_lifetime_seconds = kCacheLifetimePresets[next];
-    store_.save_settings(settings_);
-    rebuild_evaluated_apps();
-    clamp_selection();
-    status_banner_ = "Cache lifetime set to " + format_hours(settings_.cache_lifetime_seconds);
+    auto next = settings_;
+    auto duration = kCacheLifetimePresets[std::clamp(cur + delta, 0, 3)];
+    next.cache_lifetime_seconds = duration;
+    commit_settings(std::move(next), "Cache lifetime set to " + format_hours(duration));
+}
+
+size_t AppController::first_visible_row(size_t capacity) const {
+    const auto selected = static_cast<size_t>(screen_ == Screen::Settings
+        ? settings_selected_index_ : history_selected_index_);
+    return selected >= capacity ? selected + 1 - capacity : 0;
 }
 
 void AppController::clamp_selection() {
@@ -491,7 +527,8 @@ void AppController::handle_button(platform::Button btn, const RedrawCallback& on
                 if (review_.notes_scroll_line > 0) review_.notes_scroll_line--;
                 break;
             case platform::Button::Down:
-                review_.notes_scroll_line++;
+                if (review_.notes_scroll_line + ReviewContext::visible_lines <
+                    static_cast<int>(review_.notes.size())) ++review_.notes_scroll_line;
                 break;
             case platform::Button::X:
                 if (!review_.is_restore && review_.app && review_.app->catalog_entry && review_.app->release) {
@@ -646,13 +683,13 @@ void AppController::handle_button(platform::Button btn, const RedrawCallback& on
                     if (row.kind == SettingsRow::Kind::CacheLifetime) {
                         cycle_cache_lifetime(+1);
                     } else if (row.kind == SettingsRow::Kind::AllowPilotUpdates) {
-                        settings_.allow_pilot_updates = !settings_.allow_pilot_updates;
-                        settings_.pilot_updates_explicit_consent = settings_.allow_pilot_updates;
-                        store_.save_settings(settings_);
-                        rebuild_evaluated_apps();
-                        status_banner_ = settings_.allow_pilot_updates
+                        auto next = settings_;
+                        const bool enable = !settings_.allow_pilot_updates;
+                        next.allow_pilot_updates = enable;
+                        next.pilot_updates_explicit_consent = enable;
+                        commit_settings(std::move(next), enable
                             ? "Experimental pilot updates enabled (explicit opt-in saved)"
-                            : "Experimental pilot updates disabled (read-only mode)";
+                            : "Experimental pilot updates disabled (read-only mode)");
                     } else if (row.kind == SettingsRow::Kind::IgnoredApp) {
                         toggle_ignore_app(row.key);
                     } else if (row.kind == SettingsRow::Kind::SkippedRelease) {

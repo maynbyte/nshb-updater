@@ -27,6 +27,7 @@ class IFileSystem {
 public:
     virtual ~IFileSystem() = default;
 
+    virtual FsStatus check_exists(const std::string& path, bool& present) const = 0;
     virtual bool exists(const std::string& path) const = 0;
     virtual bool is_directory(const std::string& path) const = 0;
     virtual bool is_regular_file(const std::string& path) const = 0;
@@ -46,6 +47,7 @@ public:
 
     virtual FsStatus create_directories(const std::string& path) = 0;
     virtual FsStatus write_file_atomic_sync(const std::string& path, const std::string& data) = 0;
+    // Copies and download streams must create a new file, never truncate a previous copy.
     virtual FsStatus copy_file_sync(const std::string& src, const std::string& dst) = 0;
     virtual FsStatus rename_file(const std::string& from, const std::string& to) = 0;
     virtual FsStatus remove_file(const std::string& path) = 0;

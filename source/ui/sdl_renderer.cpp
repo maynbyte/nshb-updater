@@ -855,12 +855,18 @@ void SdlRenderer::render_review_modal(const AppController& controller) {
                               : r.preflight.error);
 
         draw_rounded_rect(px + half_w + 14, dy, half_w, box_h, 12, kBoxBg);
-        draw_text(px + half_w + 28, dy + 12, FontSize::Small, kMuted, "Release Notes (Plain Text)");
-        std::string notes = (a.release && !a.release->body_plain.empty())
-            ? a.release->body_plain
-            : a.status_reason;
-        draw_wrapped_text(px + half_w + 28, dy + 38, half_w - 28, 7, 22, FontSize::Small,
-                          {226, 232, 240, 255}, notes);
+        std::string label = "Release Notes";
+        if (r.notes.size() > ReviewContext::visible_lines) {
+            label += "   [Up/Down] " + std::to_string(r.notes_scroll_line + 1) +
+                     " / " + std::to_string(r.notes.size());
+        }
+        draw_text(px + half_w + 28, dy + 12, FontSize::Small, kMuted, label);
+        for (int row = 0; row < ReviewContext::visible_lines; ++row) {
+            const size_t i = r.notes_scroll_line + row;
+            if (i >= r.notes.size()) break;
+            draw_text(px + half_w + 28, dy + 38 + row * 22, FontSize::Small,
+                      {226, 232, 240, 255}, r.notes[i], half_w - 28);
+        }
     }
 
     // Bottom Cancel (DEFAULT) and Confirm Buttons
@@ -986,7 +992,8 @@ void SdlRenderer::render_history_screen(const AppController& controller) {
         draw_text_centered(hx, by, left_w, 96, FontSize::Small, kMuted,
                            "No verified backups yet. Backups are created automatically before every update.");
     } else {
-        for (size_t i = 0; i < bks.size() && i < 5; ++i) {
+        const size_t bks_start = controller.history_focus_backups() ? controller.first_visible_row(5) : 0;
+        for (size_t i = bks_start; i < bks.size() && i < bks_start + 5; ++i) {
             bool foc = controller.history_focus_backups() &&
                        static_cast<int>(i) == controller.history_selected_index();
             draw_rounded_rect(hx, by, left_w, 84, 14, foc ? kFocus : kCard);
@@ -1020,7 +1027,8 @@ void SdlRenderer::render_history_screen(const AppController& controller) {
         draw_rounded_rect(rx, ry, right_w, 96, 14, kCard);
         draw_text_centered(rx, ry, right_w, 96, FontSize::Small, kMuted, "No transactions recorded yet.");
     } else {
-        for (size_t i = 0; i < hist.size() && i < 6; ++i) {
+        const size_t hist_start = !controller.history_focus_backups() ? controller.first_visible_row(6) : 0;
+        for (size_t i = hist_start; i < hist.size() && i < hist_start + 6; ++i) {
             const auto& h = hist[hist.size() - 1 - i];
             bool foc = !controller.history_focus_backups() &&
                        static_cast<int>(i) == controller.history_selected_index();
@@ -1051,8 +1059,12 @@ void SdlRenderer::render_settings_screen(const AppController& controller) {
     draw_text(hx, 22, FontSize::Title, kText, "Settings & Overrides");
 
     auto rows = controller.settings_rows();
+    if (!controller.status_banner().empty()) {
+        draw_text(hx + 350, 30, FontSize::Small, kText, controller.status_banner(), rw - 350);
+    }
     int y = 78;
-    for (size_t i = 0; i < rows.size() && i < 6; ++i) {
+    const size_t rows_start = controller.first_visible_row(6);
+    for (size_t i = rows_start; i < rows.size() && i < rows_start + 6; ++i) {
         bool foc = (static_cast<int>(i) == controller.settings_selected_index());
         draw_rounded_rect(hx, y, rw, 74, 14, foc ? kFocus : kCard);
         if (foc) draw_rounded_outline(hx, y, rw, 74, 14, 2, kAccent);

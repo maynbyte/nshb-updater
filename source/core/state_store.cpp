@@ -3,6 +3,9 @@
 #include "core/github_client.hpp"
 #include "core/json.hpp"
 #include "core/path_utils.hpp"
+#include "core/sha256.hpp"
+
+#include <set>
 
 namespace nshb::core {
 
@@ -431,11 +434,14 @@ platform::FsStatus StateStore::append_history(const TransactionRecord& record) {
 }
 
 bool StateStore::has_active_journal() const {
-    return fs_.exists(paths_.journal_file);
+    bool present = false;
+    return !fs_.check_exists(paths_.journal_file, present).ok || present ||
+           !fs_.check_exists(paths_.journal_file + ".tmp", present).ok || present;
 }
 
 bool StateStore::has_recovery_lock() const {
-    return fs_.exists(paths_.recovery_lock_file);
+    bool present = false;
+    return !fs_.check_exists(paths_.recovery_lock_file, present).ok || present;
 }
 
 bool StateStore::has_unresolved_recovery() const {
@@ -444,31 +450,56 @@ bool StateStore::has_unresolved_recovery() const {
 
 StateStore::JournalLoadResult StateStore::load_journal() {
     JournalLoadResult res;
-    if (!fs_.exists(paths_.journal_file)) {
+    const auto temp = paths_.journal_file + ".tmp";
+    bool active = false;
+    auto primary = fs_.check_exists(paths_.journal_file, active);
+    auto pending = fs_.check_exists(temp, res.temporary);
+    if (!primary.ok || !pending.ok || (active && res.temporary)) {
+        res.exists = true;
+        res.temporary = true; // Preserve both paths until their state can be resolved.
+        res.error = !primary.ok ? primary.error : !pending.ok ? pending.error :
+            "Both journal.json and journal.json.tmp exist";
         return res;
     }
+    if (!active && !res.temporary) return res;
     res.exists = true;
-
+    const auto& path = res.temporary ? temp : paths_.journal_file;
+    res.preserved_corrupt_path = path;
     std::string raw;
-    auto st = fs_.read_all(paths_.journal_file, raw);
+    auto st = fs_.read_all(path, raw);
     if (!st.ok) {
-        res.error = "Unable to read active journal.json: " + st.error;
-        res.preserved_corrupt_path = paths_.journal_file;
+        res.error = "Unable to read " + path + ": " + st.error;
         return res;
     }
 
     auto parsed = parse_json(raw);
     if (!parsed.ok) {
-        res.error = "Invalid or truncated JSON in journal.json: " + parsed.error;
-        res.preserved_corrupt_path = paths_.journal_file;
+        res.error = "Invalid or truncated JSON in " + path + ": " + parsed.error;
         return res;
     }
     if (!json_to_transaction(parsed.value, res.record)) {
-        res.error = "Incompatible or incomplete journal.json record";
-        res.preserved_corrupt_path = paths_.journal_file;
+        res.error = "Incompatible or incomplete record in " + path;
         return res;
     }
 
+    if (res.temporary) {
+        const auto& r = res.record;
+        const bool missing_original = r.kind == TransactionKind::Restore && r.old_sha256.empty();
+        if (!Sha256::is_valid_hex_digest(r.new_sha256) ||
+            (!missing_original && !Sha256::is_valid_hex_digest(r.old_sha256)) ||
+            r.staged_path.empty() || r.recovery_old_path.empty() ||
+            make_sd_path_key(path_dirname(r.staged_path)) != make_sd_path_key(paths_.staging_dir) ||
+            make_sd_path_key(path_dirname(r.recovery_old_path)) != make_sd_path_key(paths_.staging_dir)) {
+            res.error = "Incomplete temporary recovery record";
+            return res;
+        }
+        // Re-establish the durable journal before touching any live or staged bytes.
+        auto promoted = fs_.rename_file(temp, paths_.journal_file);
+        if (!promoted.ok) {
+            res.error = "Cannot recover temporary journal: " + promoted.error;
+            return res;
+        }
+    }
     res.valid = true;
     return res;
 }
@@ -480,15 +511,23 @@ platform::FsStatus StateStore::write_journal(const TransactionRecord& record) {
 }
 
 platform::FsStatus StateStore::clear_journal() {
-    if (!fs_.exists(paths_.journal_file)) return platform::FsStatus::success();
+    bool pending = false;
+    auto st = fs_.check_exists(paths_.journal_file + ".tmp", pending);
+    if (!st.ok) return st;
+    if (pending) return platform::FsStatus::fail("Temporary journal requires startup recovery");
     return fs_.remove_file(paths_.journal_file);
 }
 
 StateStore::RecoveryLockLoadResult StateStore::load_recovery_lock() const {
     RecoveryLockLoadResult res;
-    if (!fs_.exists(paths_.recovery_lock_file)) {
+    bool present = false;
+    auto probe = fs_.check_exists(paths_.recovery_lock_file, present);
+    if (!probe.ok) {
+        res.exists = true;
+        res.error = probe.error;
         return res;
     }
+    if (!present) return res;
     res.exists = true;
 
     std::string raw;
@@ -594,25 +633,36 @@ bool StateStore::quarantine_corrupt_journal(const std::string& reason,
 
 std::vector<BackupRecord> StateStore::load_backups(std::vector<std::string>* warnings) {
     std::vector<BackupRecord> out;
-    if (!fs_.exists(paths_.backups_index)) return out;
+    auto st = read_backup_index(out);
+    if (!st.ok && warnings) warnings->push_back(st.error);
+    return out;
+}
+
+platform::FsStatus StateStore::read_backup_index(std::vector<BackupRecord>& out) const {
+    using platform::FsStatus;
+    out.clear();
+    bool present = false;
+    auto st = fs_.check_exists(paths_.backups_index + ".tmp", present);
+    if (!st.ok) return st;
+    if (present) return FsStatus::fail("Interrupted backup index write. Inspect backups/index.json.tmp");
+    st = fs_.check_exists(paths_.backups_index, present);
+    if (!st.ok || !present) return st; // A genuinely new installation has no index.
 
     std::string raw;
-    if (!fs_.read_all(paths_.backups_index, raw).ok) return out;
-
+    st = fs_.read_all(paths_.backups_index, raw);
+    if (!st.ok) return FsStatus::fail("Cannot read backup index: " + st.error);
     auto parsed = parse_json(raw);
-    if (!parsed.ok || !parsed.value.is_object() ||
-        !parsed.value.get("schema_version") ||
-        parsed.value.get("schema_version")->as_int(0) != kCurrentSchemaVersion) {
-        std::string saved = preserve_corrupt_file(paths_.backups_index, "backups_index");
-        if (warnings) warnings->push_back("Preserved unreadable backups/index.json to " + saved);
-        return out;
+    const auto* version = parsed.value.get("schema_version");
+    const auto* arr = parsed.value.get("backups");
+    if (!parsed.ok || !parsed.value.is_object() || !version || !version->is_int() ||
+        version->as_int() != kCurrentSchemaVersion || !arr || !arr->is_array()) {
+        return FsStatus::fail("Invalid backup index preserved at " + paths_.backups_index);
     }
 
-    const auto* arr = parsed.value.get("backups");
-    if (!arr || !arr->is_array()) return out;
-
+    std::vector<BackupRecord> records;
+    std::set<std::string> paths;
     for (const auto& item : arr->as_array()) {
-        if (!item.is_object()) continue;
+        if (!item.is_object()) return FsStatus::fail("Invalid entry in backup index");
         BackupRecord b;
         b.backup_id = item.get("backup_id") ? item.get("backup_id")->as_string_or("") : "";
         b.app_id = item.get("app_id") ? item.get("app_id")->as_string_or("") : "";
@@ -625,11 +675,16 @@ std::vector<BackupRecord> StateStore::load_backups(std::vector<std::string>* war
         b.file_size = item.get("file_size") ? item.get("file_size")->as_uint(0) : 0;
         b.created_at_epoch = item.get("created_at_epoch") ? item.get("created_at_epoch")->as_int(0) : 0;
         b.verified = item.get("verified") && item.get("verified")->as_bool(false);
-        if (!b.backup_id.empty() && !b.backup_file_path.empty()) {
-            out.push_back(std::move(b));
+        if (b.backup_id.empty() || b.app_id.empty() || b.variant.empty() || b.original_target_path.empty() ||
+            !Sha256::is_valid_hex_digest(b.sha256) || !has_nro_extension(b.backup_file_path) ||
+            make_sd_path_key(path_dirname(b.backup_file_path)) != make_sd_path_key(paths_.backups_dir) ||
+            !paths.insert(make_sd_path_key(b.backup_file_path)).second) {
+            return FsStatus::fail("Invalid or duplicate backup record. Original index preserved");
         }
+        records.push_back(std::move(b));
     }
-    return out;
+    out = std::move(records);
+    return FsStatus::success();
 }
 
 platform::FsStatus StateStore::save_backups(const std::vector<BackupRecord>& backups) {

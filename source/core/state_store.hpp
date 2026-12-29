@@ -66,6 +66,7 @@ public:
     struct JournalLoadResult {
         bool exists = false;
         bool valid = false;
+        bool temporary = false;
         TransactionRecord record;
         std::string preserved_corrupt_path;
         std::string error;
@@ -90,6 +91,7 @@ public:
                                     std::string& marker_error_out);
 
     // Backups index
+    platform::FsStatus read_backup_index(std::vector<BackupRecord>& out) const;
     std::vector<BackupRecord> load_backups(std::vector<std::string>* warnings = nullptr);
     platform::FsStatus save_backups(const std::vector<BackupRecord>& backups);
 
