@@ -92,6 +92,7 @@ bool parse_github_release_json(const std::string& repo_key,
     rel.is_draft = false;
     rel.is_prerelease = false;
     rel.checked_at_epoch = now_epoch;
+    rel.last_attempt_epoch = now_epoch;
     rel.status = ReleaseCheckStatus::Fresh;
 
     if (const auto* assets = obj.get("assets"); assets && assets->is_array()) {
@@ -113,6 +114,81 @@ bool parse_github_release_json(const std::string& repo_key,
 
     out = std::move(rel);
     return true;
+}
+
+FreshnessResult check_release_freshness(const CachedRelease& release,
+                                        int64_t now_epoch,
+                                        int64_t cache_lifetime_seconds) {
+    FreshnessResult res;
+    if (release.tag_name.empty()) {
+        res.effective_status = release.status;
+        res.reason = release.error_message.empty()
+            ? "Release metadata has not been verified online"
+            : release.error_message;
+        return res;
+    }
+
+    if (release.status == ReleaseCheckStatus::RateLimited) {
+        res.effective_status = ReleaseCheckStatus::RateLimited;
+        res.reason = release.error_message.empty()
+            ? "Release metadata is rate-limited; refresh online after backoff before installing"
+            : ("Rate-limited: " + release.error_message);
+        return res;
+    }
+    if (release.status == ReleaseCheckStatus::Stale) {
+        res.effective_status = ReleaseCheckStatus::Stale;
+        res.reason = release.error_message.empty()
+            ? "Release metadata is stale; refresh online before installing"
+            : ("Release metadata is stale (" + release.error_message + "); refresh online before installing");
+        return res;
+    }
+    if (release.status == ReleaseCheckStatus::Failed ||
+        release.status == ReleaseCheckStatus::Offline ||
+        release.status == ReleaseCheckStatus::Unchecked) {
+        res.effective_status = release.status;
+        res.reason = release.error_message.empty()
+            ? "Release metadata is not validated; refresh online before installing"
+            : (to_string(release.status) + ": " + release.error_message);
+        return res;
+    }
+
+    if (release.rate_limit_remaining == 0 && release.rate_limit_reset_epoch > now_epoch) {
+        res.effective_status = ReleaseCheckStatus::RateLimited;
+        res.reason = "GitHub API rate limit active; refresh online after reset before installing";
+        return res;
+    }
+
+    if (release.checked_at_epoch <= 0 || now_epoch <= 0) {
+        res.effective_status = ReleaseCheckStatus::Stale;
+        res.reason = "Release metadata is missing a valid check timestamp; refresh online before installing";
+        return res;
+    }
+
+    if (release.checked_at_epoch > now_epoch) {
+        res.effective_status = ReleaseCheckStatus::Stale;
+        res.reason = "Release check timestamp is in the future (clock rollback detected); refresh online before installing";
+        return res;
+    }
+
+    if (release.last_attempt_epoch > release.checked_at_epoch) {
+        res.effective_status = ReleaseCheckStatus::Stale;
+        res.reason = release.error_message.empty()
+            ? "Most recent refresh attempt did not succeed; refresh online before installing"
+            : ("Most recent refresh attempt failed (" + release.error_message + "); refresh online before installing");
+        return res;
+    }
+
+    if (cache_lifetime_seconds <= 0 || (now_epoch - release.checked_at_epoch) >= cache_lifetime_seconds) {
+        res.effective_status = ReleaseCheckStatus::Stale;
+        res.reason = "Cached release metadata expired; refresh online before installing";
+        return res;
+    }
+
+    res.fresh = true;
+    res.effective_status = (release.status == ReleaseCheckStatus::Fresh)
+        ? ReleaseCheckStatus::Fresh
+        : ReleaseCheckStatus::Cached;
+    return res;
 }
 
 AssetMatchResult match_release_asset(const CatalogEntry& entry, const CachedRelease& release) {
@@ -204,15 +280,14 @@ ReleaseCheckSummary GitHubReleaseChecker::check_repositories(
             // Respect active rate-limit backoff window even if refresh requested
             if (it->second.rate_limit_reset_epoch > now && it->second.rate_limit_remaining == 0) {
                 it->second.status = ReleaseCheckStatus::RateLimited;
+                it->second.last_attempt_epoch = now;
                 summary.repos_rate_limited++;
                 summary.errors.push_back(repo_key + ": rate-limited until epoch " +
                                          std::to_string(it->second.rate_limit_reset_epoch));
                 continue;
             }
             if (!force_refresh &&
-                it->second.checked_at_epoch > 0 &&
-                !it->second.tag_name.empty() &&
-                (now - it->second.checked_at_epoch) < cache_lifetime_seconds) {
+                check_release_freshness(it->second, now, cache_lifetime_seconds).fresh) {
                 it->second.status = ReleaseCheckStatus::Cached;
                 summary.repos_cached++;
                 continue;
@@ -252,6 +327,7 @@ ReleaseCheckSummary GitHubReleaseChecker::check_repositories(
                 it->second.status = (fail_status == ReleaseCheckStatus::RateLimited)
                     ? ReleaseCheckStatus::RateLimited
                     : ReleaseCheckStatus::Stale;
+                it->second.last_attempt_epoch = now;
                 it->second.error_message = msg;
                 if (rl_remaining >= 0) it->second.rate_limit_remaining = static_cast<int>(rl_remaining);
                 if (rl_reset > 0) it->second.rate_limit_reset_epoch = rl_reset;
@@ -259,6 +335,7 @@ ReleaseCheckSummary GitHubReleaseChecker::check_repositories(
                 CachedRelease empty;
                 empty.repo_key = repo_key;
                 empty.status = fail_status;
+                empty.last_attempt_epoch = now;
                 empty.error_message = msg;
                 if (rl_remaining >= 0) empty.rate_limit_remaining = static_cast<int>(rl_remaining);
                 if (rl_reset > 0) empty.rate_limit_reset_epoch = rl_reset;
@@ -288,10 +365,19 @@ ReleaseCheckSummary GitHubReleaseChecker::check_repositories(
 
         if (resp.status_code == 304 && it != cache.end() && !it->second.tag_name.empty()) {
             it->second.checked_at_epoch = now;
+            it->second.last_attempt_epoch = now;
             it->second.status = ReleaseCheckStatus::Fresh;
             it->second.error_message.clear();
-            if (rl_remaining >= 0) it->second.rate_limit_remaining = static_cast<int>(rl_remaining);
-            if (rl_reset > 0) it->second.rate_limit_reset_epoch = rl_reset;
+            if (rl_remaining >= 0) {
+                it->second.rate_limit_remaining = static_cast<int>(rl_remaining);
+            } else if (it->second.rate_limit_remaining == 0) {
+                it->second.rate_limit_remaining = -1;
+            }
+            if (rl_reset > 0) {
+                it->second.rate_limit_reset_epoch = rl_reset;
+            } else if (it->second.rate_limit_remaining != 0) {
+                it->second.rate_limit_reset_epoch = 0;
+            }
             summary.repos_fresh++;
             continue;
         }

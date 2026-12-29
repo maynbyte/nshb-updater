@@ -43,6 +43,32 @@ std::string sanitize_id_token(const std::string& raw) {
     return out.empty() ? "app" : out;
 }
 
+std::vector<std::string> build_manual_recovery_paths(const TransactionRecord& rec,
+                                                     const StatePaths& paths,
+                                                     const std::string& suspect_path = "") {
+    std::vector<std::string> out;
+    if (!rec.target_path.empty()) out.push_back("Target: " + rec.target_path);
+    if (!rec.backup_path.empty()) out.push_back("Backup: " + rec.backup_path);
+    if (!rec.recovery_old_path.empty()) out.push_back("Recovery copy: " + rec.recovery_old_path);
+    if (!rec.staged_path.empty()) out.push_back("Staged file: " + rec.staged_path);
+    if (!suspect_path.empty()) out.push_back("Suspect target copy: " + suspect_path);
+    out.push_back("Journal: " + paths.journal_file);
+    return out;
+}
+
+std::string format_blocked_message(const std::string& reason,
+                                   const std::vector<std::string>& paths) {
+    std::string msg = reason;
+    if (!paths.empty()) {
+        msg += " | Recovery paths: ";
+        for (size_t i = 0; i < paths.size(); ++i) {
+            if (i > 0) msg += "; ";
+            msg += paths[i];
+        }
+    }
+    return msg;
+}
+
 } // namespace
 
 UpdaterEngine::UpdaterEngine(platform::IFileSystem& fs,
@@ -66,6 +92,36 @@ std::string UpdaterEngine::make_transaction_id(const std::string& app_id) {
 
 RecoveryReport UpdaterEngine::recover_on_startup() {
     RecoveryReport report;
+
+    // Step 1: Check durable unresolved recovery lock FIRST on every launch. Never auto-unlock!
+    auto lock = store_.load_recovery_lock();
+    if (lock.exists) {
+        report.had_pending_journal = true;
+        report.recovered_cleanly = false;
+        report.writes_blocked = true;
+        writes_blocked_ = true;
+
+        std::string reason = lock.valid && !lock.record.reason.empty()
+            ? lock.record.reason
+            : (!lock.error.empty() ? lock.error : "Unresolved manual recovery lock present");
+        writes_blocked_reason_ = reason + " (see " + store_.paths().recovery_lock_file + " and docs/RECOVERY.md)";
+        report.summary = "Unresolved recovery lock active at " + store_.paths().recovery_lock_file +
+                         ": " + reason + ". Follow docs/RECOVERY.md to verify files and remove recovery_required.json.";
+
+        report.manual_recovery_paths.push_back("Recovery lock: " + store_.paths().recovery_lock_file);
+        if (lock.valid && !lock.record.preserved_journal_path.empty()) {
+            report.manual_recovery_paths.push_back("Preserved journal: " + lock.record.preserved_journal_path);
+        }
+        if (fs_.exists(store_.paths().journal_file)) {
+            report.manual_recovery_paths.push_back("Active journal: " + store_.paths().journal_file);
+        }
+        report.manual_recovery_paths.push_back("Backups: " + store_.paths().backups_dir);
+        report.manual_recovery_paths.push_back("Staging: " + store_.paths().staging_dir);
+        report.manual_recovery_paths.push_back(
+            "Resolution: Verify target NRO SHA-256 per docs/RECOVERY.md, then remove recovery_required.json");
+        return report;
+    }
+
     auto jl = store_.load_journal();
     if (!jl.exists) {
         return report;
@@ -74,14 +130,31 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
     report.had_pending_journal = true;
 
     if (!jl.valid) {
+        std::string preserved_path;
+        std::string marker_err;
+        bool marker_ok = store_.quarantine_corrupt_journal(jl.error, preserved_path, marker_err);
+
         report.recovered_cleanly = false;
         report.writes_blocked = true;
         writes_blocked_ = true;
-        writes_blocked_reason_ = "Corrupt recovery journal preserved; manual check required";
-        report.summary = "Active journal was unreadable and preserved at: " + jl.preserved_corrupt_path;
-        report.manual_recovery_paths.push_back(jl.preserved_corrupt_path);
-        report.manual_recovery_paths.push_back(store_.paths().backups_dir);
-        report.manual_recovery_paths.push_back(store_.paths().staging_dir);
+        if (marker_ok) {
+            writes_blocked_reason_ = jl.error + "; recovery lock persisted at " + store_.paths().recovery_lock_file;
+            report.summary = "Corrupt or unreadable active journal preserved at " + preserved_path +
+                             " and recovery lock saved at " + store_.paths().recovery_lock_file +
+                             ". Follow docs/RECOVERY.md to verify files and clear the lock.";
+            report.manual_recovery_paths.push_back("Recovery lock: " + store_.paths().recovery_lock_file);
+        } else {
+            writes_blocked_reason_ = jl.error + "; failed writing recovery lock (" + marker_err +
+                                     "), keeping journal in place at " + store_.paths().journal_file;
+            report.summary = "Corrupt or unreadable active journal kept in place at " + store_.paths().journal_file +
+                             " because recovery lock could not be written (" + marker_err +
+                             "). Follow docs/RECOVERY.md before removing journal.json.";
+        }
+        report.manual_recovery_paths.push_back("Preserved journal: " + preserved_path);
+        report.manual_recovery_paths.push_back("Backups: " + store_.paths().backups_dir);
+        report.manual_recovery_paths.push_back("Staging: " + store_.paths().staging_dir);
+        report.manual_recovery_paths.push_back(
+            "Resolution: Follow docs/RECOVERY.md to verify target NRO, then remove recovery_required.json and journal.json");
         return report;
     }
 
@@ -89,25 +162,64 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
     const int64_t now = clock_.now_epoch_seconds();
     rec.updated_at_epoch = now;
 
+    auto finish_blocked = [&](const std::string& detail, bool persist_journal) {
+        rec.phase = TransactionPhase::NeedsManualRecovery;
+        rec.outcome = "needs_manual_recovery";
+        rec.error_detail = detail;
+        if (persist_journal) {
+            store_.write_journal(rec);
+        }
+        store_.append_history(rec);
+
+        writes_blocked_ = true;
+        writes_blocked_reason_ = detail;
+        report.recovered_cleanly = false;
+        report.writes_blocked = true;
+        report.summary = detail;
+        report.resolved_record = rec;
+        report.manual_recovery_paths = build_manual_recovery_paths(rec, store_.paths());
+        return report;
+    };
+
+    auto cleanup_temp_and_clear_journal = [&](bool remove_recovery, bool remove_staged, std::string& err_out) -> bool {
+        if (remove_recovery && !rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
+            auto rm = fs_.remove_file(rec.recovery_old_path);
+            if (!rm.ok) {
+                err_out = "Failed removing temporary recovery file (" + rec.recovery_old_path + "): " + rm.error;
+                return false;
+            }
+        }
+        if (remove_staged && !rec.staged_path.empty() && fs_.exists(rec.staged_path)) {
+            auto rm = fs_.remove_file(rec.staged_path);
+            if (!rm.ok) {
+                err_out = "Failed removing temporary staged file (" + rec.staged_path + "): " + rm.error;
+                return false;
+            }
+        }
+        auto clr = store_.clear_journal();
+        if (!clr.ok) {
+            err_out = "Failed clearing recovery journal (" + store_.paths().journal_file + "): " + clr.error;
+            return false;
+        }
+        return true;
+    };
+
     const bool target_exists = fs_.exists(rec.target_path);
     std::string target_hash;
-    if (target_exists) {
-        compute_file_sha256(fs_, rec.target_path, target_hash);
-    }
+    const bool target_hashed = target_exists && compute_file_sha256(fs_, rec.target_path, target_hash);
 
     // Case A: Verified new file is already present at target_path -> finish commit!
-    if (target_exists && !rec.new_sha256.empty() && target_hash == rec.new_sha256) {
-        if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
-            fs_.remove_file(rec.recovery_old_path);
-        }
-        if (!rec.staged_path.empty() && fs_.exists(rec.staged_path)) {
-            fs_.remove_file(rec.staged_path);
+    if (target_hashed && !rec.new_sha256.empty() && target_hash == rec.new_sha256) {
+        std::string clean_err;
+        if (!cleanup_temp_and_clear_journal(true, true, clean_err)) {
+            return finish_blocked(
+                "Startup recovery verified new executable in place, but cleanup failed: " + clean_err,
+                false);
         }
         rec.phase = TransactionPhase::Committed;
         rec.outcome = "recovered_commit";
         rec.error_detail = "Startup recovery verified new executable in place and finished commit";
         store_.append_history(rec);
-        store_.clear_journal();
 
         report.recovered_cleanly = true;
         report.summary = rec.error_detail;
@@ -116,18 +228,17 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
     }
 
     // Case B: Original file is still intact at target_path -> keep original and clean staging!
-    if (target_exists && !rec.old_sha256.empty() && target_hash == rec.old_sha256) {
-        if (!rec.staged_path.empty() && fs_.exists(rec.staged_path)) {
-            fs_.remove_file(rec.staged_path);
-        }
-        if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
-            fs_.remove_file(rec.recovery_old_path);
+    if (target_hashed && !rec.old_sha256.empty() && target_hash == rec.old_sha256) {
+        std::string clean_err;
+        if (!cleanup_temp_and_clear_journal(true, true, clean_err)) {
+            return finish_blocked(
+                "Startup recovery verified original executable intact, but cleanup failed: " + clean_err,
+                false);
         }
         rec.phase = TransactionPhase::Canceled;
         rec.outcome = "recovered_original_intact";
         rec.error_detail = "Interrupted transaction recovered; original executable remained intact";
         store_.append_history(rec);
-        store_.clear_journal();
 
         report.recovered_cleanly = true;
         report.summary = rec.error_detail;
@@ -135,7 +246,7 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
         return report;
     }
 
-    // Case C: Target is absent -> restore verified original from recovery_old_path or backup_path!
+    // Case C: Target is absent -> restore verified original from recovery_old_path or matching backup_path!
     if (!target_exists && !rec.old_sha256.empty()) {
         std::string verified_source;
         bool use_rename = false;
@@ -163,17 +274,16 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
             std::string restored_hash;
             if (rst.ok && compute_file_sha256(fs_, rec.target_path, restored_hash) &&
                 restored_hash == rec.old_sha256) {
-                if (!rec.staged_path.empty() && fs_.exists(rec.staged_path)) {
-                    fs_.remove_file(rec.staged_path);
-                }
-                if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
-                    fs_.remove_file(rec.recovery_old_path);
+                std::string clean_err;
+                if (!cleanup_temp_and_clear_journal(true, true, clean_err)) {
+                    return finish_blocked(
+                        "Startup recovery restored verified original executable, but cleanup failed: " + clean_err,
+                        false);
                 }
                 rec.phase = TransactionPhase::Canceled;
                 rec.outcome = "recovered_restored_original";
                 rec.error_detail = "Startup recovery restored verified original executable to " + rec.target_path;
                 store_.append_history(rec);
-                store_.clear_journal();
 
                 report.recovered_cleanly = true;
                 report.summary = rec.error_detail;
@@ -183,30 +293,41 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
         }
     }
 
+    // Case C2: Offline restore of an absent original target interrupted before installing the restored file.
+    if (!target_exists &&
+        rec.kind == TransactionKind::Restore &&
+        rec.old_sha256.empty() &&
+        (rec.phase == TransactionPhase::MovingOld || rec.phase == TransactionPhase::OldMoved)) {
+        std::string clean_err;
+        if (!cleanup_temp_and_clear_journal(false, true, clean_err)) {
+            return finish_blocked(
+                "Interrupted absent-target restore left original state intact, but cleanup failed: " + clean_err,
+                false);
+        }
+        rec.phase = TransactionPhase::Canceled;
+        rec.outcome = "recovered_original_absent";
+        rec.error_detail = "Interrupted restore recovered; target remained absent and permanent backup is intact";
+        store_.append_history(rec);
+
+        report.recovered_cleanly = true;
+        report.summary = rec.error_detail;
+        report.resolved_record = rec;
+        return report;
+    }
+
     // Case D: Conflicting evidence -> preserve ALL copies, block writes, show exact manual paths!
-    rec.phase = TransactionPhase::NeedsManualRecovery;
-    rec.outcome = "needs_manual_recovery";
-    rec.error_detail = target_exists
-        ? ("Conflicting target hash on disk (" + target_hash.substr(0, 12) +
-           "); preserving all copies and blocking writes")
-        : "Target missing and no verified original copy could be restored; preserving all copies";
-    store_.write_journal(rec);
-    store_.append_history(rec);
-
-    writes_blocked_ = true;
-    writes_blocked_reason_ = rec.error_detail;
-    report.recovered_cleanly = false;
-    report.writes_blocked = true;
-    report.summary = rec.error_detail;
-    report.resolved_record = rec;
-
-    report.manual_recovery_paths.push_back("Target: " + rec.target_path);
-    if (!rec.backup_path.empty()) report.manual_recovery_paths.push_back("Backup: " + rec.backup_path);
-    if (!rec.recovery_old_path.empty()) report.manual_recovery_paths.push_back("Recovery copy: " + rec.recovery_old_path);
-    if (!rec.staged_path.empty()) report.manual_recovery_paths.push_back("Staged file: " + rec.staged_path);
-    report.manual_recovery_paths.push_back("Journal: " + store_.paths().journal_file);
-
-    return report;
+    std::string detail;
+    if (target_exists && !target_hashed) {
+        detail = "Unable to read and verify existing target file (" + rec.target_path +
+                 "); preserving all copies and blocking writes";
+    } else if (target_exists) {
+        detail = "Conflicting target hash on disk (" + target_hash.substr(0, 12) +
+                 "); preserving all copies and blocking writes";
+    } else {
+        detail = "Target missing and no verified original copy could be restored; preserving all copies";
+    }
+    const bool already_blocked = (rec.phase == TransactionPhase::NeedsManualRecovery);
+    return finish_blocked(detail, !already_blocked);
 }
 
 PreflightResult UpdaterEngine::preflight_update(const EvaluatedApp& app) const {
@@ -215,8 +336,10 @@ PreflightResult UpdaterEngine::preflight_update(const EvaluatedApp& app) const {
         res.error = "Writes blocked pending manual recovery: " + writes_blocked_reason_;
         return res;
     }
-    if (store_.has_active_journal()) {
-        res.error = "An unfinished transaction journal exists; restart recovery before updating";
+    if (store_.has_unresolved_recovery()) {
+        res.error = "Unresolved recovery state exists (" +
+                    (store_.has_recovery_lock() ? store_.paths().recovery_lock_file : store_.paths().journal_file) +
+                    "); resolve recovery per docs/RECOVERY.md before updating";
         return res;
     }
     if (app.eligibility != EligibilityStatus::ReadyToInstall ||
@@ -226,6 +349,24 @@ PreflightResult UpdaterEngine::preflight_update(const EvaluatedApp& app) const {
         res.error = "App is not eligible for single-file update: " + app.status_reason;
         return res;
     }
+
+    const UserSettings current_settings = store_.load_settings_readonly();
+    if (app.catalog_entry->support_status == SupportStatus::PilotCandidate &&
+        fs_.exists(store_.paths().settings_file) &&
+        !current_settings.allow_pilot_updates) {
+        res.error = "Blocked: experimental pilot candidate updates require explicit opt-in in Settings";
+        return res;
+    }
+    {
+        auto fr = check_release_freshness(*app.release,
+                                          clock_.now_epoch_seconds(),
+                                          current_settings.cache_lifetime_seconds);
+        if (!fr.fresh) {
+            res.error = fr.reason;
+            return res;
+        }
+    }
+
     if (app.expected_sha256.empty() || !Sha256::is_valid_hex_digest(app.expected_sha256)) {
         res.error = "Missing valid expected SHA-256 digest for release asset";
         return res;
@@ -309,6 +450,18 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
         out.message = "Writes blocked: " + writes_blocked_reason_;
         return out;
     }
+    if (store_.has_unresolved_recovery()) {
+        std::string rec_path = store_.has_recovery_lock()
+            ? store_.paths().recovery_lock_file
+            : store_.paths().journal_file;
+        writes_blocked_ = true;
+        writes_blocked_reason_ = "Unresolved recovery state present at " + rec_path +
+                                 "; resolve recovery per docs/RECOVERY.md before updating";
+        out.writes_blocked = true;
+        out.manual_recovery_paths = {"Recovery: " + rec_path};
+        out.message = format_blocked_message(writes_blocked_reason_, out.manual_recovery_paths);
+        return out;
+    }
 
     if (!app.catalog_entry.has_value() || !app.release.has_value() || !app.matched_asset.has_value()) {
         out.return_to_review = true;
@@ -324,6 +477,26 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
         out.return_to_review = true;
         out.message = "Release or target changed since review; please review again";
         return out;
+    }
+
+    // Recheck release freshness and pilot opt-in immediately before starting a delayed operation!
+    const UserSettings current_settings = store_.load_settings_readonly();
+    if (app.catalog_entry->support_status == SupportStatus::PilotCandidate &&
+        fs_.exists(store_.paths().settings_file) &&
+        !current_settings.allow_pilot_updates) {
+        out.return_to_review = true;
+        out.message = "Experimental pilot candidate updates require explicit opt-in in Settings; returning to Review";
+        return out;
+    }
+    {
+        auto fr = check_release_freshness(*app.release,
+                                          clock_.now_epoch_seconds(),
+                                          current_settings.cache_lifetime_seconds);
+        if (!fr.fresh) {
+            out.return_to_review = true;
+            out.message = "Release metadata is no longer fresh (" + fr.reason + "); returning to Review";
+            return out;
+        }
     }
 
     auto dir_st = store_.ensure_directories();
@@ -354,24 +527,165 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     rec.started_at_epoch = now;
     rec.updated_at_epoch = now;
 
-    auto cleanup_temp_only = [&]() {
-        if (fs_.exists(rec.staged_path)) fs_.remove_file(rec.staged_path);
-        if (fs_.exists(rec.recovery_old_path)) fs_.remove_file(rec.recovery_old_path);
+    bool journal_owned = false;
+
+    auto fail_after_live_change_blocked = [&](ProgressStage stage,
+                                              const std::string& reason,
+                                              const std::string& suspect_path = "",
+                                              bool persist_needs_recovery = true) {
+        rec.phase = TransactionPhase::NeedsManualRecovery;
+        rec.outcome = "needs_manual_recovery";
+        rec.error_detail = reason;
+        rec.updated_at_epoch = clock_.now_epoch_seconds();
+        if (persist_needs_recovery && journal_owned) {
+            // Best-effort atomic update; if this fails, the previous valid journal stays intact on disk.
+            store_.write_journal(rec);
+        }
+        store_.append_history(rec);
+
+        writes_blocked_ = true;
+        writes_blocked_reason_ = reason;
+        out.ok = false;
+        out.writes_blocked = true;
+        out.record = rec;
+        out.manual_recovery_paths = build_manual_recovery_paths(rec, store_.paths(), suspect_path);
+        out.message = format_blocked_message(reason, out.manual_recovery_paths);
+        emit_progress(on_progress, stage, StageState::Failed, 0, 0, true, out.message);
+        return out;
     };
 
     auto fail_before_live_change = [&](ProgressStage stage, const std::string& msg, bool canceled = false) {
-        cleanup_temp_only();
+        std::string cleanup_err;
+        if (fs_.exists(rec.staged_path)) {
+            auto rm = fs_.remove_file(rec.staged_path);
+            if (!rm.ok) {
+                cleanup_err = "Failed removing staged file (" + rec.staged_path + "): " + rm.error;
+            }
+        }
+        if (journal_owned) {
+            if (!cleanup_err.empty()) {
+                return fail_after_live_change_blocked(stage, msg + "; " + cleanup_err, "", false);
+            }
+            auto clr = store_.clear_journal();
+            if (!clr.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    msg + "; failed clearing journal (" + store_.paths().journal_file + "): " + clr.error,
+                    "",
+                    false);
+            }
+        }
         rec.phase = canceled ? TransactionPhase::Canceled : TransactionPhase::Failed;
         rec.outcome = canceled ? "canceled" : "failed";
-        rec.error_detail = msg;
+        rec.error_detail = cleanup_err.empty() ? msg : (msg + " (" + cleanup_err + ")");
         rec.updated_at_epoch = clock_.now_epoch_seconds();
-        store_.clear_journal();
         store_.append_history(rec);
         emit_progress(on_progress, stage, canceled ? StageState::Canceled : StageState::Failed, 0, 0, true, msg);
         out.ok = false;
         out.canceled = canceled;
         out.record = rec;
-        out.message = msg;
+        out.message = rec.error_detail;
+        return out;
+    };
+
+    auto rollback_after_live_change = [&](ProgressStage stage, const std::string& trigger_reason) {
+        std::string verified_source;
+        bool use_rename = false;
+        if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
+            std::string h;
+            if (compute_file_sha256(fs_, rec.recovery_old_path, h) && h == rec.old_sha256) {
+                verified_source = rec.recovery_old_path;
+                use_rename = true;
+            }
+        }
+        if (verified_source.empty() && !rec.backup_path.empty() && fs_.exists(rec.backup_path)) {
+            std::string h;
+            if (compute_file_sha256(fs_, rec.backup_path, h) && h == rec.old_sha256) {
+                verified_source = rec.backup_path;
+                use_rename = false; // Preserve permanent backup intact!
+            }
+        }
+
+        if (verified_source.empty()) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; no verified original copy available for immediate rollback");
+        }
+
+        std::string suspect_path;
+        if (fs_.exists(rec.target_path)) {
+            suspect_path = path_join(store_.paths().staging_dir, tx_id + ".suspect.nro");
+            auto mv_bad = fs_.rename_file(rec.target_path, suspect_path);
+            if (!mv_bad.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; unable to move suspect target aside for rollback: " + mv_bad.error);
+            }
+        }
+
+        platform::FsStatus rb = use_rename
+            ? fs_.rename_file(verified_source, rec.target_path)
+            : fs_.copy_file_sync(verified_source, rec.target_path);
+
+        std::string rb_hash;
+        if (!rb.ok || !compute_file_sha256(fs_, rec.target_path, rb_hash) || rb_hash != rec.old_sha256) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; immediate rollback failed or target verification mismatched" +
+                    (rb.ok ? "" : (": " + rb.error)),
+                suspect_path);
+        }
+
+        // Target is verified identical to original bytes! Clean temp files and clear journal, checking every step.
+        if (!suspect_path.empty() && fs_.exists(suspect_path)) {
+            auto rm = fs_.remove_file(suspect_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; original executable restored, but failed removing suspect file: " + rm.error,
+                    suspect_path,
+                    false);
+            }
+        }
+        if (!rec.staged_path.empty() && fs_.exists(rec.staged_path)) {
+            auto rm = fs_.remove_file(rec.staged_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; original executable restored, but failed removing staged file: " + rm.error,
+                    "",
+                    false);
+            }
+        }
+        if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
+            auto rm = fs_.remove_file(rec.recovery_old_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; original executable restored, but failed removing recovery copy: " + rm.error,
+                    "",
+                    false);
+            }
+        }
+        auto clr = store_.clear_journal();
+        if (!clr.ok) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; original executable restored, but failed clearing journal: " + clr.error,
+                "",
+                false);
+        }
+
+        rec.phase = TransactionPhase::Failed;
+        rec.outcome = "rolled_back";
+        rec.error_detail = trigger_reason + "; verified original executable restored";
+        rec.updated_at_epoch = clock_.now_epoch_seconds();
+        store_.append_history(rec);
+        emit_progress(on_progress, stage, StageState::Failed, 0, 0, true, rec.error_detail);
+        out.ok = false;
+        out.writes_blocked = false;
+        out.record = rec;
+        out.message = rec.error_detail;
         return out;
     };
 
@@ -522,6 +836,7 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
         return fail_before_live_change(ProgressStage::Backup,
                                        "Failed to write recovery journal: " + jst.error);
     }
+    journal_owned = true;
 
     auto cp_st = fs_.copy_file_sync(rec.target_path, rec.backup_path);
     if (!cp_st.ok) {
@@ -590,36 +905,27 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
 
     auto mv_old = fs_.rename_file(rec.target_path, rec.recovery_old_path);
     if (!mv_old.ok) {
-        // Target may still be intact; keep backup & journal if uncertain
+        // Confirm target is still intact and untouched before cleaning up as pre-live failure
         std::string check_h;
-        if (fs_.exists(rec.target_path) && compute_file_sha256(fs_, rec.target_path, check_h) &&
+        if (!fs_.exists(rec.recovery_old_path) &&
+            fs_.exists(rec.target_path) &&
+            compute_file_sha256(fs_, rec.target_path, check_h) &&
             check_h == approval.target_sha256) {
             return fail_before_live_change(ProgressStage::Replacement,
                                            "Could not move live executable: " + mv_old.error);
         }
-        writes_blocked_ = true;
-        writes_blocked_reason_ = "Move-old failed in uncertain state: " + mv_old.error;
-        out.writes_blocked = true;
-        out.record = rec;
-        out.message = writes_blocked_reason_;
-        return out;
+        return fail_after_live_change_blocked(
+            ProgressStage::Replacement,
+            "Move-old failed in uncertain state: " + mv_old.error);
     }
 
     rec.phase = TransactionPhase::OldMoved;
     rec.updated_at_epoch = clock_.now_epoch_seconds();
     jst = store_.write_journal(rec);
     if (!jst.ok) {
-        // Attempt immediate rollback to original path!
-        if (fs_.rename_file(rec.recovery_old_path, rec.target_path).ok) {
-            return fail_before_live_change(ProgressStage::Replacement,
-                                           "Journal flush failed; rolled back original executable");
-        }
-        writes_blocked_ = true;
-        writes_blocked_reason_ = "Journal flush failed after moving old file; run startup recovery";
-        out.writes_blocked = true;
-        out.record = rec;
-        out.message = writes_blocked_reason_;
-        return out;
+        return rollback_after_live_change(
+            ProgressStage::Replacement,
+            "Journal flush failed after moving live executable (" + jst.error + ")");
     }
 
     emit_progress(on_progress, ProgressStage::Replacement, StageState::Active,
@@ -627,25 +933,22 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
 
     auto mv_new = fs_.rename_file(rec.staged_path, rec.target_path);
     if (!mv_new.ok) {
-        // Roll back immediately from recovery_old_path
-        auto rb = fs_.rename_file(rec.recovery_old_path, rec.target_path);
-        std::string rb_hash;
-        if (rb.ok && compute_file_sha256(fs_, rec.target_path, rb_hash) && rb_hash == approval.target_sha256) {
-            return fail_before_live_change(ProgressStage::Replacement,
-                                           "Rename of new file failed (" + mv_new.error +
-                                               "); original executable restored");
-        }
-        writes_blocked_ = true;
-        writes_blocked_reason_ = "Rename failed and automatic rollback could not complete; run recovery";
-        out.writes_blocked = true;
-        out.record = rec;
-        out.message = writes_blocked_reason_;
-        return out;
+        return rollback_after_live_change(
+            ProgressStage::Replacement,
+            "Rename of new executable failed (" + mv_new.error + ")");
     }
 
     rec.phase = TransactionPhase::NewInstalled;
     rec.updated_at_epoch = clock_.now_epoch_seconds();
-    store_.write_journal(rec);
+    jst = store_.write_journal(rec);
+    if (!jst.ok) {
+        return fail_after_live_change_blocked(
+            ProgressStage::Replacement,
+            "Executable moved into place, but failed to update recovery journal (" + jst.error +
+                "); restart to complete startup verification",
+            "",
+            false);
+    }
 
     emit_progress(on_progress, ProgressStage::Replacement, StageState::Completed,
                   2, 2, false, "Executable moved into place");
@@ -657,22 +960,39 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     std::string installed_hash;
     if (!compute_file_sha256(fs_, rec.target_path, installed_hash) ||
         installed_hash != approval.expected_sha256) {
-        // Attempt immediate rollback from verified backup/recovery_old_path
-        fs_.remove_file(rec.target_path);
-        auto rb = fs_.exists(rec.recovery_old_path)
-            ? fs_.rename_file(rec.recovery_old_path, rec.target_path)
-            : fs_.copy_file_sync(rec.backup_path, rec.target_path);
-        std::string rb_h;
-        if (rb.ok && compute_file_sha256(fs_, rec.target_path, rb_h) && rb_h == approval.target_sha256) {
-            return fail_before_live_change(ProgressStage::FinalVerification,
-                                           "Final hash check failed; original executable restored");
+        return rollback_after_live_change(
+            ProgressStage::FinalVerification,
+            "Final SHA-256 verification of installed executable failed");
+    }
+
+    // Remove temporary recovery copy ONLY after final verification succeeded (keep permanent backup!)
+    if (fs_.exists(rec.recovery_old_path)) {
+        auto rm_rec = fs_.remove_file(rec.recovery_old_path);
+        if (!rm_rec.ok) {
+            return fail_after_live_change_blocked(
+                ProgressStage::FinalVerification,
+                "Update verified, but failed removing temporary recovery copy: " + rm_rec.error,
+                "",
+                false);
         }
-        writes_blocked_ = true;
-        writes_blocked_reason_ = "Final verification failed; manual recovery required";
-        out.writes_blocked = true;
-        out.record = rec;
-        out.message = writes_blocked_reason_;
-        return out;
+    }
+    if (fs_.exists(rec.staged_path)) {
+        auto rm_st = fs_.remove_file(rec.staged_path);
+        if (!rm_st.ok) {
+            return fail_after_live_change_blocked(
+                ProgressStage::FinalVerification,
+                "Update verified, but failed removing temporary staged file: " + rm_st.error,
+                "",
+                false);
+        }
+    }
+    auto clr_st = store_.clear_journal();
+    if (!clr_st.ok) {
+        return fail_after_live_change_blocked(
+            ProgressStage::FinalVerification,
+            "Update verified, but failed clearing recovery journal: " + clr_st.error,
+            "",
+            false);
     }
 
     rec.phase = TransactionPhase::Committed;
@@ -681,11 +1001,6 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
     rec.updated_at_epoch = clock_.now_epoch_seconds();
     store_.append_history(rec);
 
-    // Remove temporary recovery copy ONLY after final verification succeeded (keep permanent backup!)
-    if (fs_.exists(rec.recovery_old_path)) {
-        fs_.remove_file(rec.recovery_old_path);
-    }
-    store_.clear_journal();
     prune_old_backups_safe(approval.app_id, rec.backup_path);
 
     emit_progress(on_progress, ProgressStage::FinalVerification, StageState::Completed,
@@ -703,8 +1018,14 @@ PreflightResult UpdaterEngine::preflight_restore(const BackupRecord& backup) con
         res.error = "Writes blocked pending manual recovery: " + writes_blocked_reason_;
         return res;
     }
-    if (store_.has_active_journal()) {
-        res.error = "Unfinished journal present; recover before restoring";
+    if (store_.has_unresolved_recovery()) {
+        res.error = "Unresolved recovery state exists (" +
+                    (store_.has_recovery_lock() ? store_.paths().recovery_lock_file : store_.paths().journal_file) +
+                    "); resolve recovery per docs/RECOVERY.md before restoring";
+        return res;
+    }
+    if (backup.original_target_path.empty() || !Sha256::is_valid_hex_digest(backup.sha256)) {
+        res.error = "Invalid backup record metadata";
         return res;
     }
     if (!fs_.exists(backup.backup_file_path)) {
@@ -728,6 +1049,12 @@ PreflightResult UpdaterEngine::preflight_restore(const BackupRecord& backup) con
     if (!config_.self_executable_path.empty() &&
         make_sd_path_key(target) == make_sd_path_key(config_.self_executable_path)) {
         res.error = "Refusing to overwrite running executable";
+        return res;
+    }
+
+    if (!const_cast<platform::IFileSystem&>(fs_).is_writable_directory(path_dirname(target)) ||
+        !const_cast<platform::IFileSystem&>(fs_).is_writable_directory(store_.paths().root_dir)) {
+        res.error = "SD storage is not writable";
         return res;
     }
 
@@ -779,6 +1106,28 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
         out.message = "Writes blocked: " + writes_blocked_reason_;
         return out;
     }
+    if (store_.has_unresolved_recovery()) {
+        std::string rec_path = store_.has_recovery_lock()
+            ? store_.paths().recovery_lock_file
+            : store_.paths().journal_file;
+        writes_blocked_ = true;
+        writes_blocked_reason_ = "Unresolved recovery state present at " + rec_path +
+                                 "; resolve recovery per docs/RECOVERY.md before restoring";
+        out.writes_blocked = true;
+        out.manual_recovery_paths = {"Recovery: " + rec_path};
+        out.message = format_blocked_message(writes_blocked_reason_, out.manual_recovery_paths);
+        return out;
+    }
+
+    // Validate restore approval binding before touching disk
+    if (approval.app_id != backup.app_id ||
+        approval.variant != backup.variant ||
+        approval.target_path != backup.original_target_path ||
+        approval.expected_sha256 != backup.sha256) {
+        out.return_to_review = true;
+        out.message = "Restore approval does not match selected backup; please review again";
+        return out;
+    }
 
     auto dir_st = store_.ensure_directories();
     if (!dir_st.ok) {
@@ -805,20 +1154,151 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     rec.started_at_epoch = now;
     rec.updated_at_epoch = now;
 
-    auto fail_clean = [&](ProgressStage stg, const std::string& msg, bool canceled = false) {
-        if (fs_.exists(rec.staged_path)) fs_.remove_file(rec.staged_path);
-        if (fs_.exists(rec.recovery_old_path)) fs_.remove_file(rec.recovery_old_path);
+    bool journal_owned = false;
+
+    auto fail_after_live_change_blocked = [&](ProgressStage stage,
+                                              const std::string& reason,
+                                              const std::string& suspect_path = "",
+                                              bool persist_needs_recovery = true) {
+        rec.phase = TransactionPhase::NeedsManualRecovery;
+        rec.outcome = "needs_manual_recovery";
+        rec.error_detail = reason;
+        rec.updated_at_epoch = clock_.now_epoch_seconds();
+        if (persist_needs_recovery && journal_owned) {
+            store_.write_journal(rec);
+        }
+        store_.append_history(rec);
+
+        writes_blocked_ = true;
+        writes_blocked_reason_ = reason;
+        out.ok = false;
+        out.writes_blocked = true;
+        out.record = rec;
+        out.manual_recovery_paths = build_manual_recovery_paths(rec, store_.paths(), suspect_path);
+        out.message = format_blocked_message(reason, out.manual_recovery_paths);
+        emit_progress(on_progress, stage, StageState::Failed, 0, 0, true, out.message);
+        return out;
+    };
+
+    auto fail_before_live_change = [&](ProgressStage stg, const std::string& msg, bool canceled = false) {
+        std::string cleanup_err;
+        if (fs_.exists(rec.staged_path)) {
+            auto rm = fs_.remove_file(rec.staged_path);
+            if (!rm.ok) {
+                cleanup_err = "Failed removing staged restore file (" + rec.staged_path + "): " + rm.error;
+            }
+        }
+        if (journal_owned) {
+            if (!cleanup_err.empty()) {
+                return fail_after_live_change_blocked(stg, msg + "; " + cleanup_err, "", false);
+            }
+            auto clr = store_.clear_journal();
+            if (!clr.ok) {
+                return fail_after_live_change_blocked(
+                    stg,
+                    msg + "; failed clearing journal (" + store_.paths().journal_file + "): " + clr.error,
+                    "",
+                    false);
+            }
+        }
         rec.phase = canceled ? TransactionPhase::Canceled : TransactionPhase::Failed;
         rec.outcome = canceled ? "canceled" : "failed";
-        rec.error_detail = msg;
+        rec.error_detail = cleanup_err.empty() ? msg : (msg + " (" + cleanup_err + ")");
         rec.updated_at_epoch = clock_.now_epoch_seconds();
-        store_.clear_journal();
         store_.append_history(rec);
         emit_progress(on_progress, stg, canceled ? StageState::Canceled : StageState::Failed, 0, 0, true, msg);
         out.ok = false;
         out.canceled = canceled;
         out.record = rec;
-        out.message = msg;
+        out.message = rec.error_detail;
+        return out;
+    };
+
+    auto rollback_after_live_change = [&](ProgressStage stage, const std::string& trigger_reason) {
+        // For Restore, recovery_old_path holds the newer live executable; never substitute backup_path (the older version).
+        if (rec.recovery_old_path.empty() || !fs_.exists(rec.recovery_old_path)) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; recovery copy of previous live executable is missing");
+        }
+        std::string rec_hash;
+        if (!compute_file_sha256(fs_, rec.recovery_old_path, rec_hash) || rec_hash != rec.old_sha256) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; recovery copy failed SHA-256 verification before rollback");
+        }
+
+        std::string suspect_path;
+        if (fs_.exists(rec.target_path)) {
+            suspect_path = path_join(store_.paths().staging_dir, tx_id + ".restore_suspect.nro");
+            auto mv_bad = fs_.rename_file(rec.target_path, suspect_path);
+            if (!mv_bad.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; unable to move suspect target aside for rollback: " + mv_bad.error);
+            }
+        }
+
+        auto rb = fs_.rename_file(rec.recovery_old_path, rec.target_path);
+        std::string rb_hash;
+        if (!rb.ok || !compute_file_sha256(fs_, rec.target_path, rb_hash) || rb_hash != rec.old_sha256) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; immediate rollback to previous live executable failed" +
+                    (rb.ok ? " (verification mismatch)" : (": " + rb.error)),
+                suspect_path);
+        }
+
+        // Previous live executable is verified back in place! Clean temp files and clear journal, checking every result.
+        if (!suspect_path.empty() && fs_.exists(suspect_path)) {
+            auto rm = fs_.remove_file(suspect_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; previous executable restored, but failed removing suspect file: " + rm.error,
+                    suspect_path,
+                    false);
+            }
+        }
+        if (fs_.exists(rec.staged_path)) {
+            auto rm = fs_.remove_file(rec.staged_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; previous executable restored, but failed removing staged file: " + rm.error,
+                    "",
+                    false);
+            }
+        }
+        if (fs_.exists(rec.recovery_old_path)) {
+            auto rm = fs_.remove_file(rec.recovery_old_path);
+            if (!rm.ok) {
+                return fail_after_live_change_blocked(
+                    stage,
+                    trigger_reason + "; previous executable restored, but failed removing recovery copy: " + rm.error,
+                    "",
+                    false);
+            }
+        }
+        auto clr = store_.clear_journal();
+        if (!clr.ok) {
+            return fail_after_live_change_blocked(
+                stage,
+                trigger_reason + "; previous executable restored, but failed clearing journal: " + clr.error,
+                "",
+                false);
+        }
+
+        rec.phase = TransactionPhase::Failed;
+        rec.outcome = "restore_rolled_back";
+        rec.error_detail = trigger_reason + "; verified previous live executable restored";
+        rec.updated_at_epoch = clock_.now_epoch_seconds();
+        store_.append_history(rec);
+        emit_progress(on_progress, stage, StageState::Failed, 0, 0, true, rec.error_detail);
+        out.ok = false;
+        out.writes_blocked = false;
+        out.record = rec;
+        out.message = rec.error_detail;
         return out;
     };
 
@@ -828,19 +1308,19 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
 
     std::string b_hash;
     if (!compute_file_sha256(fs_, backup.backup_file_path, b_hash) || b_hash != backup.sha256) {
-        return fail_clean(ProgressStage::Verification, "Backup SHA-256 verification failed");
+        return fail_before_live_change(ProgressStage::Verification, "Backup SHA-256 verification failed");
     }
     auto cp = fs_.copy_file_sync(backup.backup_file_path, rec.staged_path);
     if (!cp.ok) {
-        return fail_clean(ProgressStage::Verification, "Failed staging backup copy: " + cp.error);
+        return fail_before_live_change(ProgressStage::Verification, "Failed staging backup copy: " + cp.error);
     }
     std::string staged_hash;
     if (!compute_file_sha256(fs_, rec.staged_path, staged_hash) || staged_hash != backup.sha256) {
-        return fail_clean(ProgressStage::Verification, "Staged backup copy failed verification");
+        return fail_before_live_change(ProgressStage::Verification, "Staged backup copy failed verification");
     }
 
     if (is_canceled && is_canceled()) {
-        return fail_clean(ProgressStage::Verification, "Restore canceled; live app untouched", true);
+        return fail_before_live_change(ProgressStage::Verification, "Restore canceled; live app untouched", true);
     }
     emit_progress(on_progress, ProgressStage::Verification, StageState::Completed,
                   1, 1, false, "Backup verified");
@@ -849,10 +1329,18 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     const bool had_target = fs_.exists(rec.target_path);
     if (had_target) {
         std::string cur_h;
-        if (!compute_file_sha256(fs_, rec.target_path, cur_h) || cur_h != approval.target_sha256) {
+        if (approval.target_sha256.empty() ||
+            !compute_file_sha256(fs_, rec.target_path, cur_h) ||
+            cur_h != approval.target_sha256) {
             out.return_to_review = true;
-            return fail_clean(ProgressStage::Backup, "Current executable changed since restore confirmation");
+            return fail_before_live_change(ProgressStage::Backup, "Current executable changed since restore confirmation");
         }
+    } else {
+        if (!approval.target_sha256.empty()) {
+            out.return_to_review = true;
+            return fail_before_live_change(ProgressStage::Backup, "Target executable disappeared since restore confirmation");
+        }
+        rec.recovery_old_path.clear();
     }
 
     emit_progress(on_progress, ProgressStage::Replacement, StageState::Active,
@@ -860,43 +1348,112 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
 
     rec.phase = TransactionPhase::MovingOld;
     rec.updated_at_epoch = clock_.now_epoch_seconds();
-    if (!store_.write_journal(rec).ok) {
-        return fail_clean(ProgressStage::Replacement, "Failed writing restore journal");
+    auto jst = store_.write_journal(rec);
+    if (!jst.ok) {
+        return fail_before_live_change(ProgressStage::Replacement, "Failed writing restore journal: " + jst.error);
     }
+    journal_owned = true;
 
     if (had_target) {
         auto mv_old = fs_.rename_file(rec.target_path, rec.recovery_old_path);
         if (!mv_old.ok) {
-            return fail_clean(ProgressStage::Replacement, "Failed moving current executable: " + mv_old.error);
+            std::string check_h;
+            if (!fs_.exists(rec.recovery_old_path) &&
+                fs_.exists(rec.target_path) &&
+                compute_file_sha256(fs_, rec.target_path, check_h) &&
+                check_h == approval.target_sha256) {
+                return fail_before_live_change(ProgressStage::Replacement,
+                                               "Failed moving current executable: " + mv_old.error);
+            }
+            return fail_after_live_change_blocked(
+                ProgressStage::Replacement,
+                "Moving current executable failed in uncertain state: " + mv_old.error);
         }
     }
 
     rec.phase = TransactionPhase::OldMoved;
     rec.updated_at_epoch = clock_.now_epoch_seconds();
-    store_.write_journal(rec);
+    jst = store_.write_journal(rec);
+    if (!jst.ok) {
+        if (had_target) {
+            return rollback_after_live_change(
+                ProgressStage::Replacement,
+                "Failed writing restore OldMoved journal (" + jst.error + ")");
+        }
+        return fail_before_live_change(ProgressStage::Replacement,
+                                       "Failed writing restore OldMoved journal: " + jst.error);
+    }
 
     auto mv_new = fs_.rename_file(rec.staged_path, rec.target_path);
     if (!mv_new.ok) {
-        if (had_target && fs_.exists(rec.recovery_old_path)) {
-            fs_.rename_file(rec.recovery_old_path, rec.target_path);
+        if (had_target) {
+            return rollback_after_live_change(
+                ProgressStage::Replacement,
+                "Failed installing restored executable (" + mv_new.error + ")");
         }
-        return fail_clean(ProgressStage::Replacement, "Failed installing restored executable: " + mv_new.error);
+        if (!fs_.exists(rec.target_path)) {
+            return fail_before_live_change(ProgressStage::Replacement,
+                                           "Failed installing restored executable: " + mv_new.error);
+        }
+        return fail_after_live_change_blocked(
+            ProgressStage::Replacement,
+            "Restore rename failed in uncertain state (target unexpectedly exists): " + mv_new.error);
     }
 
     rec.phase = TransactionPhase::NewInstalled;
     rec.updated_at_epoch = clock_.now_epoch_seconds();
-    store_.write_journal(rec);
+    jst = store_.write_journal(rec);
+    if (!jst.ok) {
+        return fail_after_live_change_blocked(
+            ProgressStage::Replacement,
+            "Restored executable moved into place, but failed updating recovery journal (" + jst.error +
+                "); restart to complete startup verification",
+            "",
+            false);
+    }
 
     emit_progress(on_progress, ProgressStage::FinalVerification, StageState::Active,
                   0, 1, false, "Verifying restored executable");
 
     std::string restored_hash;
     if (!compute_file_sha256(fs_, rec.target_path, restored_hash) || restored_hash != backup.sha256) {
-        fs_.remove_file(rec.target_path);
-        if (had_target && fs_.exists(rec.recovery_old_path)) {
-            fs_.rename_file(rec.recovery_old_path, rec.target_path);
+        if (had_target) {
+            return rollback_after_live_change(
+                ProgressStage::FinalVerification,
+                "Restored executable failed final SHA-256 verification");
         }
-        return fail_clean(ProgressStage::FinalVerification, "Restored executable failed final SHA-256 check");
+        return fail_after_live_change_blocked(
+            ProgressStage::FinalVerification,
+            "Restored executable failed final SHA-256 verification (original target was absent; preserving all copies)");
+    }
+
+    if (!rec.recovery_old_path.empty() && fs_.exists(rec.recovery_old_path)) {
+        auto rm_rec = fs_.remove_file(rec.recovery_old_path);
+        if (!rm_rec.ok) {
+            return fail_after_live_change_blocked(
+                ProgressStage::FinalVerification,
+                "Restore verified, but failed removing temporary recovery copy: " + rm_rec.error,
+                "",
+                false);
+        }
+    }
+    if (fs_.exists(rec.staged_path)) {
+        auto rm_st = fs_.remove_file(rec.staged_path);
+        if (!rm_st.ok) {
+            return fail_after_live_change_blocked(
+                ProgressStage::FinalVerification,
+                "Restore verified, but failed removing temporary staged file: " + rm_st.error,
+                "",
+                false);
+        }
+    }
+    auto clr_st = store_.clear_journal();
+    if (!clr_st.ok) {
+        return fail_after_live_change_blocked(
+            ProgressStage::FinalVerification,
+            "Restore verified, but failed clearing recovery journal: " + clr_st.error,
+            "",
+            false);
     }
 
     rec.phase = TransactionPhase::Committed;
@@ -904,11 +1461,6 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
     rec.error_detail.clear();
     rec.updated_at_epoch = clock_.now_epoch_seconds();
     store_.append_history(rec);
-
-    if (fs_.exists(rec.recovery_old_path)) {
-        fs_.remove_file(rec.recovery_old_path);
-    }
-    store_.clear_journal();
 
     emit_progress(on_progress, ProgressStage::FinalVerification, StageState::Completed,
                   1, 1, true, "Offline restore verified and complete");
@@ -938,6 +1490,9 @@ std::vector<BackupRecord> UpdaterEngine::list_verified_backups() {
 
 void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
                                            const std::string& protected_backup_path) {
+    if (writes_blocked_ || store_.has_unresolved_recovery()) {
+        return;
+    }
     const int keep_limit = std::max(1, config_.max_backups_per_app);
     auto backups = store_.load_backups();
 
@@ -965,7 +1520,10 @@ void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
             continue;
         }
         if (fs_.exists(b.backup_file_path)) {
-            fs_.remove_file(b.backup_file_path);
+            auto rm = fs_.remove_file(b.backup_file_path);
+            if (!rm.ok) {
+                continue; // Keep index record if file could not be removed
+            }
         }
         drop[idx] = true;
     }
@@ -975,7 +1533,7 @@ void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
     for (size_t i = 0; i < backups.size(); ++i) {
         if (!drop[i]) remaining.push_back(std::move(backups[i]));
     }
-    store_.save_backups(remaining);
+    (void)store_.save_backups(remaining);
 }
 
 } // namespace nshb::core

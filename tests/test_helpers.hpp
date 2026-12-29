@@ -90,13 +90,26 @@ public:
     int rename_call_count = 0;
     int write_call_count = 0;
 
-    // Optional hook invoked on write_file_atomic_sync / copy_file_sync / rename_file.
+    // Optional path-aware fault hooks: return a non-empty error message to fail that operation before executing it.
+    std::function<std::string(const std::string& path, const std::string& data)> should_fail_write_atomic;
+    std::function<std::string(const std::string& src, const std::string& dst)> should_fail_copy;
+    std::function<std::string(const std::string& from, const std::string& to)> should_fail_rename;
+    std::function<std::string(const std::string& path)> should_fail_remove;
+    std::function<std::string(const std::string& path)> should_fail_read;
+
+    // Optional hook invoked on write_file_atomic_sync / copy_file_sync / rename_file / remove_file.
     // Can throw an exception to simulate sudden power loss / process crash at exact boundary!
     std::function<void(const std::string& op, const std::string& a, const std::string& b)> on_op;
 
+    platform::FsStatus read_all(const std::string& path,
+                                std::string& out,
+                                size_t max_bytes = 16ULL * 1024ULL * 1024ULL) const override;
+    platform::FsStatus read_stream(const std::string& path,
+                                   const std::function<bool(const uint8_t*, size_t)>& on_chunk) const override;
     platform::FsStatus write_file_atomic_sync(const std::string& path, const std::string& data) override;
     platform::FsStatus copy_file_sync(const std::string& src, const std::string& dst) override;
     platform::FsStatus rename_file(const std::string& from, const std::string& to) override;
+    platform::FsStatus remove_file(const std::string& path) override;
     std::optional<uint64_t> free_space_bytes(const std::string& path) const override;
     bool is_writable_directory(const std::string& path) override;
 };

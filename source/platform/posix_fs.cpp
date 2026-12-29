@@ -243,6 +243,19 @@ FsStatus PosixFileSystem::write_file_atomic_sync(const std::string& path, const 
         ::unlink(tmp_path.c_str());
         return rn;
     }
+
+#ifndef __SWITCH__
+    // Best-effort directory sync on POSIX filesystems to make rename durable.
+    // On Switch (__SWITCH__ / libnx fsdev), directory fsync is not supported and rename over
+    // an existing file uses unlink + rename (non-atomic window); see docs/RECOVERY.md.
+    if (!parent.empty()) {
+        int dir_fd = ::open(parent.c_str(), O_RDONLY);
+        if (dir_fd >= 0) {
+            (void)::fsync(dir_fd);
+            ::close(dir_fd);
+        }
+    }
+#endif
     return FsStatus::success();
 }
 
@@ -310,9 +323,12 @@ FsStatus PosixFileSystem::copy_file_sync(const std::string& src, const std::stri
 
 FsStatus PosixFileSystem::rename_file(const std::string& from, const std::string& to) {
 #ifdef __SWITCH__
-    // On Switch FAT32/newlib, rename() fails if destination already exists; remove only if different.
+    // On Switch FAT32/exFAT via libnx fsdev, rename() fails if destination already exists;
+    // unlink + rename is therefore NOT a single atomic operation on Switch hardware.
     if (exists(to) && core::make_sd_path_key(from) != core::make_sd_path_key(to)) {
-        ::unlink(to.c_str());
+        if (::unlink(to.c_str()) != 0 && errno != ENOENT) {
+            return FsStatus::fail(errno_msg("unlink(" + to + ") before rename"));
+        }
     }
 #endif
     if (::rename(from.c_str(), to.c_str()) != 0) {

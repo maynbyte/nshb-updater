@@ -87,13 +87,15 @@ int main() {
 
         // First check offline behavior (empty cache): never reports unchecked as UpToDate!
         UserSettings settings;
-        auto offline_evals = evaluate_inventory(scan.entries, cat, {}, settings);
+        settings.allow_pilot_updates = true;
+        settings.pilot_updates_explicit_consent = true;
+        auto offline_evals = evaluate_inventory(scan.entries, cat, {}, settings, 1000);
         for (const auto& ev : offline_evals) {
             NSHB_EXPECT_NE(ev.eligibility, EligibilityStatus::UpToDate);
         }
 
         // Now evaluate with fixtures
-        auto evals = evaluate_inventory(scan.entries, cat, cache, settings);
+        auto evals = evaluate_inventory(scan.entries, cat, cache, settings, 1000);
         auto by_rel = [&](const std::string& rel) -> const EvaluatedApp* {
             for (const auto& e : evals) {
                 if (e.installed.relative_path == rel) return &e;
@@ -159,7 +161,9 @@ int main() {
         std::map<std::string, CachedRelease> cache{{"XITRIX/Moonlight-Switch", rel}};
 
         UserSettings settings;
-        auto evals = evaluate_inventory(scan.entries, cat, cache, settings);
+        settings.allow_pilot_updates = true;
+        settings.pilot_updates_explicit_consent = true;
+        auto evals = evaluate_inventory(scan.entries, cat, cache, settings, 1000);
         NSHB_EXPECT_EQ(evals.size(), size_t{1});
         NSHB_EXPECT_EQ(evals[0].eligibility, EligibilityStatus::ReadyToInstall);
         NSHB_EXPECT_EQ(evals[0].matched_asset->name, std::string("Moonlight-Switch.nro"));
@@ -168,7 +172,7 @@ int main() {
         rel.tag_name = "v1.9.9";
         for (auto& a : rel.assets) a.sha256.clear();
         cache["XITRIX/Moonlight-Switch"] = rel;
-        evals = evaluate_inventory(scan.entries, cat, cache, settings);
+        evals = evaluate_inventory(scan.entries, cat, cache, settings, 1000);
         NSHB_EXPECT_EQ(evals[0].eligibility, EligibilityStatus::NewReleaseFound);
     });
 
@@ -192,6 +196,8 @@ int main() {
         rel.repo_key = "exelix11/SwitchThemeInjector";
         rel.release_id = 555;
         rel.tag_name = "nxt-3.0.2";
+        rel.checked_at_epoch = 1000;
+        rel.last_attempt_epoch = 1000;
         rel.status = ReleaseCheckStatus::Fresh;
         ReleaseAsset a;
         a.asset_id = 556;
@@ -202,7 +208,9 @@ int main() {
         rel.assets.push_back(a);
 
         UserSettings settings;
-        auto evals = evaluate_inventory(scan.entries, cat, {{"exelix11/SwitchThemeInjector", rel}}, settings);
+        settings.allow_pilot_updates = true;
+        settings.pilot_updates_explicit_consent = true;
+        auto evals = evaluate_inventory(scan.entries, cat, {{"exelix11/SwitchThemeInjector", rel}}, settings, 1000);
         NSHB_EXPECT_EQ(evals.size(), size_t{1});
         NSHB_EXPECT_EQ(evals[0].eligibility, EligibilityStatus::ReadyToInstall);
         NSHB_EXPECT_EQ(evals[0].matched_asset->name, std::string("NXThemesInstaller.nro"));

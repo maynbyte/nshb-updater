@@ -21,7 +21,8 @@ bool is_app_ignored(const UserSettings& settings, const std::string& app_id) {
 std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& installed,
                                              const Catalog& catalog,
                                              const std::map<std::string, CachedRelease>& release_cache,
-                                             const UserSettings& settings) {
+                                             const UserSettings& settings,
+                                             int64_t now_epoch) {
     std::vector<EvaluatedApp> results;
     results.reserve(installed.size());
 
@@ -101,6 +102,9 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
             continue;
         }
 
+        // Compute release freshness deterministically at evaluation time
+        FreshnessResult freshness = check_release_freshness(*eval.release, now_epoch, settings.cache_lifetime_seconds);
+        eval.release->status = freshness.effective_status;
         const CachedRelease& rel = *eval.release;
 
         // Check if user skipped this specific release tag
@@ -137,9 +141,9 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
 
         if (eval.version_compare == VersionCompareResult::Equal) {
             eval.eligibility = EligibilityStatus::UpToDate;
-            eval.status_reason = (rel.status == ReleaseCheckStatus::Stale)
-                ? "Matches cached release (check stale)"
-                : "Installed version matches latest release";
+            eval.status_reason = freshness.fresh
+                ? "Installed version matches latest release"
+                : ("Matches cached release (" + freshness.reason + ")");
             results.push_back(std::move(eval));
             continue;
         }
@@ -173,7 +177,7 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
 
         if (rule.support_status == SupportStatus::PilotCandidate && !settings.allow_pilot_updates) {
             eval.eligibility = EligibilityStatus::NewReleaseFound;
-            eval.status_reason = "Blocked: pilot candidate updates disabled in Settings";
+            eval.status_reason = "Blocked: experimental pilot candidate (opt in under Settings to enable updates)";
             results.push_back(std::move(eval));
             continue;
         }
@@ -185,15 +189,17 @@ std::vector<EvaluatedApp> evaluate_inventory(const std::vector<InstalledEntry>& 
             continue;
         }
 
-        if (rel.status == ReleaseCheckStatus::Stale) {
+        if (!freshness.fresh) {
             eval.eligibility = EligibilityStatus::NewReleaseFound;
-            eval.status_reason = "Release metadata is stale; refresh online before installing";
+            eval.status_reason = freshness.reason;
             results.push_back(std::move(eval));
             continue;
         }
 
         eval.eligibility = EligibilityStatus::ReadyToInstall;
-        eval.status_reason = "Verified single-file NRO update ready for review";
+        eval.status_reason = (rule.support_status == SupportStatus::PilotCandidate)
+            ? "Experimental pilot candidate: verified single-file NRO update ready for review"
+            : "Verified single-file NRO update ready for review";
         results.push_back(std::move(eval));
     }
 

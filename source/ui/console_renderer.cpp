@@ -74,7 +74,10 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
         out << " Notice: " << controller.status_banner() << "\n";
     }
     if (controller.writes_blocked()) {
-        out << " [!] WRITES BLOCKED - MANUAL RECOVERY REQUIRED\n";
+        out << " [!] WRITES BLOCKED - MANUAL RECOVERY REQUIRED (see docs/RECOVERY.md)\n";
+        for (const auto& p : controller.recovery_report().manual_recovery_paths) {
+            out << "     " << p << "\n";
+        }
     }
     out << "------------------------------------------------------------------------------\n";
 
@@ -97,6 +100,9 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
                 out << (i == sel ? " > " : "   ")
                     << name << " [" << ver << "] "
                     << "(" << core::to_string(app.eligibility) << ")";
+                if (app.catalog_entry && app.catalog_entry->support_status == core::SupportStatus::PilotCandidate) {
+                    out << " [EXPERIMENTAL PILOT]";
+                }
                 if (app.installed.duplicate_count > 1) {
                     out << " [DUP x" << app.installed.duplicate_count << "]";
                 }
@@ -128,6 +134,9 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
             }
             if (a.catalog_entry) {
                 out << "   Build/Var:   " << a.catalog_entry->app_id << " (" << a.catalog_entry->variant << ")\n";
+                if (a.catalog_entry->support_status == core::SupportStatus::PilotCandidate) {
+                    out << "   Support:     Experimental pilot candidate (unverified on Switch hardware)\n";
+                }
             }
             if (r.preflight.ok) {
                 out << "   Free Space:  " << format_bytes(r.preflight.available_free_bytes)

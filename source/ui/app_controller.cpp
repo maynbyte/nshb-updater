@@ -59,7 +59,7 @@ AppController::AppController(platform::IFileSystem& fs,
 void AppController::initialize() {
     std::vector<std::string> warnings;
     settings_ = store_.load_settings(&warnings);
-    release_cache_ = store_.load_cache(&warnings);
+    release_cache_ = store_.load_cache(&warnings, settings_.cache_lifetime_seconds);
 
     // Step 6: Resolve any unfinished recovery journal on startup before allowing writes!
     recovery_report_ = updater_.recover_on_startup();
@@ -69,6 +69,7 @@ void AppController::initialize() {
         status_banner_ = warnings[0];
     }
 
+    last_check_epoch_ = 0;
     for (const auto& kv : release_cache_) {
         if (kv.second.checked_at_epoch > last_check_epoch_) {
             last_check_epoch_ = kv.second.checked_at_epoch;
@@ -103,7 +104,8 @@ void AppController::rescan_offline(const RedrawCallback& on_step_redraw) {
 }
 
 void AppController::rebuild_evaluated_apps() {
-    evaluated_apps_ = core::evaluate_inventory(scan_result_.entries, catalog_, release_cache_, settings_);
+    evaluated_apps_ = core::evaluate_inventory(
+        scan_result_.entries, catalog_, release_cache_, settings_, clock_.now_epoch_seconds());
     summary_ = SummaryCounts{};
     summary_.total = static_cast<int>(evaluated_apps_.size());
 
@@ -147,7 +149,12 @@ core::ReleaseCheckSummary AppController::check_for_updates(bool force_refresh) {
         matched_rules, release_cache_, settings_.cache_lifetime_seconds, force_refresh);
 
     store_.save_cache(release_cache_);
-    last_check_epoch_ = clock_.now_epoch_seconds();
+    last_check_epoch_ = 0;
+    for (const auto& kv : release_cache_) {
+        if (kv.second.checked_at_epoch > last_check_epoch_) {
+            last_check_epoch_ = kv.second.checked_at_epoch;
+        }
+    }
     rebuild_evaluated_apps();
     clamp_selection();
 
@@ -221,9 +228,9 @@ std::vector<SettingsRow> AppController::settings_rows() const {
     rows.push_back({
         SettingsRow::Kind::AllowPilotUpdates,
         "allow_pilot_updates",
-        "Allow pilot candidate updates",
-        settings_.allow_pilot_updates ? "Enabled" : "Disabled (read-only)",
-        "A to toggle",
+        "Allow experimental pilot updates",
+        settings_.allow_pilot_updates ? "Enabled (experimental)" : "Disabled (read-only)",
+        "A to toggle (unverified on hardware)",
     });
 
     for (const auto& id : settings_.ignored_app_ids) {
@@ -410,6 +417,8 @@ void AppController::cycle_cache_lifetime(int delta) {
     int next = std::clamp(cur + delta, 0, 3);
     settings_.cache_lifetime_seconds = kCacheLifetimePresets[next];
     store_.save_settings(settings_);
+    rebuild_evaluated_apps();
+    clamp_selection();
     status_banner_ = "Cache lifetime set to " + format_hours(settings_.cache_lifetime_seconds);
 }
 
@@ -638,11 +647,12 @@ void AppController::handle_button(platform::Button btn, const RedrawCallback& on
                         cycle_cache_lifetime(+1);
                     } else if (row.kind == SettingsRow::Kind::AllowPilotUpdates) {
                         settings_.allow_pilot_updates = !settings_.allow_pilot_updates;
+                        settings_.pilot_updates_explicit_consent = settings_.allow_pilot_updates;
                         store_.save_settings(settings_);
                         rebuild_evaluated_apps();
                         status_banner_ = settings_.allow_pilot_updates
-                            ? "Pilot candidate updates enabled"
-                            : "Pilot candidate updates disabled (read-only mode)";
+                            ? "Experimental pilot updates enabled (explicit opt-in saved)"
+                            : "Experimental pilot updates disabled (read-only mode)";
                     } else if (row.kind == SettingsRow::Kind::IgnoredApp) {
                         toggle_ignore_app(row.key);
                     } else if (row.kind == SettingsRow::Kind::SkippedRelease) {

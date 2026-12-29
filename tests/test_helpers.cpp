@@ -149,11 +149,42 @@ platform::HttpResponse MockHttpClient::download_stream(
     return r;
 }
 
+platform::FsStatus FaultInjectingFileSystem::read_all(const std::string& path,
+                                                      std::string& out,
+                                                      size_t max_bytes) const {
+    if (should_fail_read) {
+        std::string err = should_fail_read(path);
+        if (!err.empty()) {
+            out.clear();
+            return platform::FsStatus::fail(err);
+        }
+    }
+    return PosixFileSystem::read_all(path, out, max_bytes);
+}
+
+platform::FsStatus FaultInjectingFileSystem::read_stream(
+    const std::string& path,
+    const std::function<bool(const uint8_t*, size_t)>& on_chunk) const {
+    if (should_fail_read) {
+        std::string err = should_fail_read(path);
+        if (!err.empty()) {
+            return platform::FsStatus::fail(err);
+        }
+    }
+    return PosixFileSystem::read_stream(path, on_chunk);
+}
+
 platform::FsStatus FaultInjectingFileSystem::write_file_atomic_sync(const std::string& path,
                                                                     const std::string& data) {
     write_call_count++;
     if (force_read_only) {
         return platform::FsStatus::fail("Simulated read-only filesystem");
+    }
+    if (should_fail_write_atomic) {
+        std::string err = should_fail_write_atomic(path, data);
+        if (!err.empty()) {
+            return platform::FsStatus::fail(err);
+        }
     }
     if (fail_next_journal_write && path.find("journal.json") != std::string::npos) {
         fail_next_journal_write = false;
@@ -168,6 +199,12 @@ platform::FsStatus FaultInjectingFileSystem::copy_file_sync(const std::string& s
                                                             const std::string& dst) {
     if (force_read_only) {
         return platform::FsStatus::fail("Simulated read-only filesystem");
+    }
+    if (should_fail_copy) {
+        std::string err = should_fail_copy(src, dst);
+        if (!err.empty()) {
+            return platform::FsStatus::fail(err);
+        }
     }
     if (fail_next_copy) {
         fail_next_copy = false;
@@ -184,12 +221,33 @@ platform::FsStatus FaultInjectingFileSystem::rename_file(const std::string& from
         return platform::FsStatus::fail("Simulated read-only filesystem");
     }
     rename_call_count++;
+    if (should_fail_rename) {
+        std::string err = should_fail_rename(from, to);
+        if (!err.empty()) {
+            return platform::FsStatus::fail(err);
+        }
+    }
     if (fail_next_rename || (fail_rename_on_call > 0 && rename_call_count == fail_rename_on_call)) {
         fail_next_rename = false;
         return platform::FsStatus::fail("Simulated rename failure");
     }
     auto st = PosixFileSystem::rename_file(from, to);
     if (st.ok && on_op) on_op("rename", from, to);
+    return st;
+}
+
+platform::FsStatus FaultInjectingFileSystem::remove_file(const std::string& path) {
+    if (force_read_only) {
+        return platform::FsStatus::fail("Simulated read-only filesystem");
+    }
+    if (should_fail_remove) {
+        std::string err = should_fail_remove(path);
+        if (!err.empty()) {
+            return platform::FsStatus::fail(err);
+        }
+    }
+    auto st = PosixFileSystem::remove_file(path);
+    if (st.ok && on_op) on_op("remove", path, "");
     return st;
 }
 
