@@ -8,18 +8,18 @@
 
 NSHB Updater helps players answer three questions before modifying any file on their SD card:
 
-1. **Which homebrew apps are installed?** — Scans `sdmc:/switch/` read-only (loose and nested NROs), parses NRO/ASET/NACP headers with strict bounds validation, groups duplicates without hiding copies, and excludes itself and its own data directories.
-2. **Which have a newer release?** — Only checks GitHub when you explicitly press **X**. Queries public catalog repositories (`GET /repos/{owner}/{repo}/releases/latest`) once per unique repo, caches responses with ETag conditional requests (6-hour default), respects rate limits, and never uploads your SD inventory, paths, or console identifiers.
-3. **Can I restore the previous executable if an update fails?** — Every confirmed single-file update verifies expected SHA-256, NRO structure, and catalog identity/variant, creates an independent verified backup under `sdmc:/config/nshb-updater/backups/`, writes a synced recovery journal before every filesystem change, resolves unfinished journals on startup, and restores previous executables completely offline from **History**.
+1. **Which homebrew apps are installed?** — Scans `sdmc:/switch/` read-only (loose and nested NROs), parses NRO/ASET/NACP headers with strict bounds validation, groups duplicates without hiding copies, and excludes itself and its own data directories. Read-only inventory continues to work even if writes are locked for manual recovery.
+2. **Which have a newer release?** — Only checks GitHub when you explicitly press **X**. Queries public catalog repositories (`GET /repos/{owner}/{repo}/releases/latest`) once per unique repo, caches responses with ETag conditional requests (6-hour default), enforces freshness across reloads and before delayed installs (rejecting expired, stale, rate-limited, missing, or future/clock-rollback metadata), respects rate limits, and never uploads your SD inventory, paths, or console identifiers.
+3. **Can I restore the previous executable if an update fails?** — Every confirmed single-file update verifies expected SHA-256, NRO structure, and catalog identity/variant, creates an independent verified backup under `sdmc:/config/nshb-updater/backups/`, writes a recovery journal before every filesystem change, preserves recovery copies and journals if a restore or rollback fails, keeps unresolved/corrupt recovery states blocked across restarts via `recovery_required.json`, and restores previous executables completely offline from **History** (independent of cache freshness or pilot opt-in).
 
 ## Screens & Controller Bindings
 
-- **Installed** — Browse installed NROs, local versions, statuses, duplicate markers, and SD paths.
-- **Updates** — Eligible updates listed first with source repo, release tag, download size, and last check time.
+- **Installed** — Browse installed NROs, local versions, statuses, experimental pilot markers, duplicate markers, and SD paths.
+- **Updates** — Eligible updates listed first with source repo, release tag, download size, and last successful check time.
 - **Review** — Exact destination path, installed vs proposed versions, selected variant, publisher URL, plain-text release notes, and free space check. **Defaults to Cancel.**
 - **Progress** — Separate stages for Download, Verification, Backup, Replacement, and Final Verification. Allows **B: Cancel** while the live app is untouched and defers cancellation during replacement.
 - **History** — Transaction outcomes, actionable errors, and offline verified backup **Restore** preview.
-- **Settings** — Configure cache lifetime, toggle pilot candidate updates, and undo ignored apps or skipped releases.
+- **Settings** — Configure cache lifetime, explicitly opt in to experimental pilot candidate updates (disabled/read-only by default; legacy v0.1.0 settings require one explicit opt-in while preserving other preferences), and undo ignored apps or skipped releases.
 
 | Control | Action |
 | --- | --- |

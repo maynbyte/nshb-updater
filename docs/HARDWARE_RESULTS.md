@@ -22,11 +22,14 @@ Each variant requires **one tested single-file update** and **one verified offli
 | `moonlight-switch` | `switch1` | `Moonlight-Switch.nro` | Pending | Pending | Pending | Pending | Pending | Verify multi-platform release selects only `.nro` |
 | `sphaira` | `launcher` | `sphaira.zip` | Pending | Pending | N/A (`info_only`) | N/A | Pending | Must remain read-only / info-only |
 
-## Pre-Release Checklist (v0.1.0)
+## Pre-Release Checklist (v0.1.0 / v0.1.1 Recovery Stability)
 
 - [ ] Tested on spare SD card with a disposable test NRO first.
-- [ ] Handheld (720p) and Docked (1080p) readability verified.
+- [ ] Handheld (720p) and Docked (1080p) readability verified, including experimental pilot labels and recovery block notices.
+- [ ] Verified experimental pilot candidate updates default to disabled (read-only) on fresh install and require explicit opt-in in Settings.
+- [ ] Verified stale, expired, or offline-failed release cache metadata is rejected before install while offline restore remains available.
 - [ ] HTTPS certificate verification tested on live Wi-Fi (and verified rejection on invalid/expired certs).
 - [ ] Wi-Fi disconnect / reconnect and Switch sleep / wake (suspend/resume) verified cleanly.
-- [ ] Interrupted update startup recovery verified on real FAT32 SD storage.
+- [ ] Interrupted update and interrupted offline restore startup recovery verified on real FAT32 SD storage (confirming `libnx` `fsdev` `fsync` and `unlink`+`rename` behavior).
+- [ ] Unresolved corrupt journal + `recovery_required.json` lock verified to stay blocked across console relaunch while read-only inventory remains usable, and unlocks cleanly after following `docs/RECOVERY.md`.
 - [ ] At least one pilot third-party variant passed update + offline restore (otherwise label release a read-only preview).
