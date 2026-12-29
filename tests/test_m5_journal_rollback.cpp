@@ -7,6 +7,7 @@
 #include "platform/curl_http.hpp"
 #include "test_framework.hpp"
 #include "test_helpers.hpp"
+#include "ui/app_controller.hpp"
 
 #include <stdexcept>
 
@@ -683,6 +684,190 @@ int main() {
             } else {
                 NSHB_EXPECT_EQ(read_bytes(target), v321);
             }
+        }
+    });
+
+    suite.run("Invalid, truncated, incompatible, and unreadable journals stay blocked across restarts while read-only inventory still works", []() {
+        struct BadJournalCase {
+            std::string name;
+            std::string contents;
+            bool simulate_unreadable = false;
+        };
+        const std::vector<BadJournalCase> cases = {
+            {"invalid_json", "{not valid json!!!", false},
+            {"truncated_json", R"({"schema_version": 1, "transaction_id": "tx_trunc")", false},
+            {"incompatible_schema", R"({"schema_version": 99, "transaction_id": "tx_v99", "target_path": "/switch/ftpd/ftpd.nro", "phase": "old_moved"})", false},
+            {"unknown_phase", R"({"schema_version": 1, "transaction_id": "tx_badphase", "target_path": "/switch/ftpd/ftpd.nro", "phase": "future_phase_v2"})", false},
+            {"unreadable_file", R"({"schema_version": 1, "transaction_id": "tx_io", "target_path": "/switch/ftpd/ftpd.nro", "phase": "old_moved"})", true},
+        };
+
+        for (const auto& c : cases) {
+            TempDir sd("nshb_m5_badj_" + c.name + "_");
+            FaultInjectingFileSystem fs;
+            FakeClock clock(1766832000);
+            OfflineHttpClient http;
+
+            std::string std_nro = make_synthetic_nro("ftpd pro", "mtheall", "3.1.0", true, true, "RO_" + c.name);
+            write_bytes(sd.path() + "/switch/ftpd/ftpd.nro", std_nro);
+
+            StateStore store(fs, clock, sd.path() + "/config/nshb-updater");
+            NSHB_EXPECT_TRUE(store.ensure_directories().ok);
+            write_bytes(store.paths().journal_file, c.contents);
+
+            if (c.simulate_unreadable) {
+                fs.should_fail_read = [&](const std::string& p) -> std::string {
+                    return (p == store.paths().journal_file) ? "Simulated SD read I/O error" : "";
+                };
+            }
+
+            auto cat_res = Catalog::load_from_file(fs, std::string(NSHB_SOURCE_DIR) + "/romfs/catalog.json");
+            Catalog cat(cat_res.entries);
+
+            // First engine launch -> MUST block writes and report exact recovery locations!
+            UpdaterEngine engine1(fs, http, clock, store, cat);
+            auto rep1 = engine1.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep1.had_pending_journal);
+            NSHB_EXPECT_FALSE(rep1.recovered_cleanly);
+            NSHB_EXPECT_TRUE(rep1.writes_blocked);
+            NSHB_EXPECT_TRUE(engine1.writes_blocked());
+            NSHB_EXPECT_TRUE(!rep1.manual_recovery_paths.empty());
+
+            // Second SEPARATE engine launch over the SAME temporary SD tree -> MUST STILL be blocked!
+            UpdaterEngine engine2(fs, http, clock, store, cat);
+            auto rep2 = engine2.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep2.had_pending_journal);
+            NSHB_EXPECT_FALSE(rep2.recovered_cleanly);
+            NSHB_EXPECT_TRUE(rep2.writes_blocked);
+            NSHB_EXPECT_TRUE(engine2.writes_blocked());
+            NSHB_EXPECT_TRUE(!rep2.manual_recovery_paths.empty());
+
+            // Read-only inventory via AppController MUST still work while writes are blocked!
+            nshb::ui::AppController controller(fs, http, clock, store, cat, sd.path(), "");
+            controller.initialize();
+            NSHB_EXPECT_TRUE(controller.writes_blocked());
+            NSHB_EXPECT_EQ(controller.visible_apps().size(), size_t{1});
+            NSHB_EXPECT_EQ(controller.visible_apps()[0]->installed.app_id, std::string("ftpd-pro"));
+            NSHB_EXPECT_TRUE(store.has_unresolved_recovery());
+
+            // Fresh engine even BEFORE recover_on_startup() must reject preflight_restore when lock/journal exists!
+            UpdaterEngine uninit_engine(fs, http, clock, store, cat);
+            BackupRecord dummy_bk;
+            dummy_bk.backup_id = "bk1";
+            dummy_bk.app_id = "ftpd-pro";
+            dummy_bk.original_target_path = sd.path() + "/switch/ftpd/ftpd.nro";
+            dummy_bk.backup_file_path = sd.path() + "/switch/ftpd/ftpd.nro";
+            dummy_bk.sha256 = Sha256::hash_string_hex(std_nro);
+            auto blocked_rpf = uninit_engine.preflight_restore(dummy_bk);
+            NSHB_EXPECT_FALSE(blocked_rpf.ok);
+
+            // Cleanly resolve manually per docs/RECOVERY.md (clear unreadable fault, remove recovery marker & journal)
+            fs.should_fail_read = nullptr;
+            if (fs.exists(store.paths().journal_file)) {
+                NSHB_EXPECT_TRUE(fs.remove_file(store.paths().journal_file).ok);
+            }
+            std::string marker = store.paths().root_dir + "/recovery_required.json";
+            if (fs.exists(marker)) {
+                NSHB_EXPECT_TRUE(fs.remove_file(marker).ok);
+            }
+
+            // Third launch after documented manual resolution -> cleanly unlocked!
+            UpdaterEngine engine3(fs, http, clock, store, cat);
+            auto rep3 = engine3.recover_on_startup();
+            NSHB_EXPECT_FALSE(rep3.had_pending_journal);
+            NSHB_EXPECT_TRUE(rep3.recovered_cleanly);
+            NSHB_EXPECT_FALSE(rep3.writes_blocked);
+            NSHB_EXPECT_FALSE(engine3.writes_blocked());
+        }
+    });
+
+    suite.run("Failed recovery marker persistence and interrupted recovery cleanup stay blocked across restarts", []() {
+        // 1. Failed marker persistence MUST keep original invalid journal in place and stay blocked on restart!
+        {
+            TempDir sd("nshb_m5_marker_fail_");
+            FaultInjectingFileSystem fs;
+            FakeClock clock(1766832000);
+            OfflineHttpClient http;
+
+            StateStore store(fs, clock, sd.path() + "/config/nshb-updater");
+            NSHB_EXPECT_TRUE(store.ensure_directories().ok);
+            std::string bad_payload = "{corrupt_payload_keep_in_place";
+            write_bytes(store.paths().journal_file, bad_payload);
+
+            // Fail writing recovery_required.json marker
+            fs.should_fail_write_atomic = [](const std::string& path, const std::string&) -> std::string {
+                if (path.find("recovery_required.json") != std::string::npos) {
+                    return "Simulated ENOSPC writing recovery marker";
+                }
+                return "";
+            };
+
+            Catalog cat;
+            UpdaterEngine engine1(fs, http, clock, store, cat);
+            auto rep1 = engine1.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep1.had_pending_journal);
+            NSHB_EXPECT_FALSE(rep1.recovered_cleanly);
+            NSHB_EXPECT_TRUE(rep1.writes_blocked);
+            // Original journal MUST still exist in place with exact bytes because marker write failed!
+            NSHB_EXPECT_TRUE(fs.exists(store.paths().journal_file));
+            NSHB_EXPECT_EQ(read_bytes(store.paths().journal_file), bad_payload);
+
+            // Restart (even with fault still present) -> MUST STILL block!
+            UpdaterEngine engine2(fs, http, clock, store, cat);
+            auto rep2 = engine2.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep2.had_pending_journal);
+            NSHB_EXPECT_FALSE(rep2.recovered_cleanly);
+            NSHB_EXPECT_TRUE(rep2.writes_blocked);
+            NSHB_EXPECT_TRUE(fs.exists(store.paths().journal_file));
+        }
+
+        // 2. Interrupted cleanup (clear_journal fails during startup recovery) stays blocked until cleanup succeeds!
+        {
+            TempDir sd("nshb_m5_cleanup_fail_");
+            FaultInjectingFileSystem fs;
+            FakeClock clock(1766832000);
+            OfflineHttpClient http;
+
+            std::string target = sd.path() + "/switch/ftpd/ftpd.nro";
+            std::string orig_bytes = make_synthetic_nro("ftpd pro", "mtheall", "3.1.0", true, true, "CLN_ORIG");
+            write_bytes(target, orig_bytes);
+
+            StateStore store(fs, clock, sd.path() + "/config/nshb-updater");
+            NSHB_EXPECT_TRUE(store.ensure_directories().ok);
+            std::string staged = store.paths().staging_dir + "/tx_cln.staged.nro";
+            write_bytes(staged, "STAGED_TMP");
+
+            TransactionRecord j;
+            j.transaction_id = "tx_cln";
+            j.app_id = "ftpd-pro";
+            j.target_path = target;
+            j.old_sha256 = Sha256::hash_string_hex(orig_bytes);
+            j.new_sha256 = Sha256::hash_string_hex("NEW_BYTES");
+            j.staged_path = staged;
+            j.phase = TransactionPhase::BackingUp;
+            NSHB_EXPECT_TRUE(store.write_journal(j).ok);
+
+            // Fail removing journal.json during recovery cleanup
+            fs.should_fail_remove = [&](const std::string& p) -> std::string {
+                return (p == store.paths().journal_file) ? "Simulated unlink EIO on journal.json" : "";
+            };
+
+            Catalog cat;
+            UpdaterEngine engine1(fs, http, clock, store, cat);
+            auto rep1 = engine1.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep1.had_pending_journal);
+            NSHB_EXPECT_FALSE(rep1.recovered_cleanly);
+            NSHB_EXPECT_TRUE(rep1.writes_blocked);
+            NSHB_EXPECT_TRUE(store.has_active_journal());
+
+            // Clear the remove fault and restart -> finishes cleanup cleanly!
+            fs.should_fail_remove = nullptr;
+            UpdaterEngine engine2(fs, http, clock, store, cat);
+            auto rep2 = engine2.recover_on_startup();
+            NSHB_EXPECT_TRUE(rep2.had_pending_journal);
+            NSHB_EXPECT_TRUE(rep2.recovered_cleanly);
+            NSHB_EXPECT_FALSE(rep2.writes_blocked);
+            NSHB_EXPECT_FALSE(store.has_active_journal());
+            NSHB_EXPECT_EQ(read_bytes(target), orig_bytes);
         }
     });
 

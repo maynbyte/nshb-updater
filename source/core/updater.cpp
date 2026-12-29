@@ -92,6 +92,36 @@ std::string UpdaterEngine::make_transaction_id(const std::string& app_id) {
 
 RecoveryReport UpdaterEngine::recover_on_startup() {
     RecoveryReport report;
+
+    // Step 1: Check durable unresolved recovery lock FIRST on every launch. Never auto-unlock!
+    auto lock = store_.load_recovery_lock();
+    if (lock.exists) {
+        report.had_pending_journal = true;
+        report.recovered_cleanly = false;
+        report.writes_blocked = true;
+        writes_blocked_ = true;
+
+        std::string reason = lock.valid && !lock.record.reason.empty()
+            ? lock.record.reason
+            : (!lock.error.empty() ? lock.error : "Unresolved manual recovery lock present");
+        writes_blocked_reason_ = reason + " (see " + store_.paths().recovery_lock_file + " and docs/RECOVERY.md)";
+        report.summary = "Unresolved recovery lock active at " + store_.paths().recovery_lock_file +
+                         ": " + reason + ". Follow docs/RECOVERY.md to verify files and remove recovery_required.json.";
+
+        report.manual_recovery_paths.push_back("Recovery lock: " + store_.paths().recovery_lock_file);
+        if (lock.valid && !lock.record.preserved_journal_path.empty()) {
+            report.manual_recovery_paths.push_back("Preserved journal: " + lock.record.preserved_journal_path);
+        }
+        if (fs_.exists(store_.paths().journal_file)) {
+            report.manual_recovery_paths.push_back("Active journal: " + store_.paths().journal_file);
+        }
+        report.manual_recovery_paths.push_back("Backups: " + store_.paths().backups_dir);
+        report.manual_recovery_paths.push_back("Staging: " + store_.paths().staging_dir);
+        report.manual_recovery_paths.push_back(
+            "Resolution: Verify target NRO SHA-256 per docs/RECOVERY.md, then remove recovery_required.json");
+        return report;
+    }
+
     auto jl = store_.load_journal();
     if (!jl.exists) {
         return report;
@@ -100,14 +130,31 @@ RecoveryReport UpdaterEngine::recover_on_startup() {
     report.had_pending_journal = true;
 
     if (!jl.valid) {
+        std::string preserved_path;
+        std::string marker_err;
+        bool marker_ok = store_.quarantine_corrupt_journal(jl.error, preserved_path, marker_err);
+
         report.recovered_cleanly = false;
         report.writes_blocked = true;
         writes_blocked_ = true;
-        writes_blocked_reason_ = "Corrupt recovery journal preserved; manual check required";
-        report.summary = "Active journal was unreadable and preserved at: " + jl.preserved_corrupt_path;
-        report.manual_recovery_paths.push_back(jl.preserved_corrupt_path);
-        report.manual_recovery_paths.push_back(store_.paths().backups_dir);
-        report.manual_recovery_paths.push_back(store_.paths().staging_dir);
+        if (marker_ok) {
+            writes_blocked_reason_ = jl.error + "; recovery lock persisted at " + store_.paths().recovery_lock_file;
+            report.summary = "Corrupt or unreadable active journal preserved at " + preserved_path +
+                             " and recovery lock saved at " + store_.paths().recovery_lock_file +
+                             ". Follow docs/RECOVERY.md to verify files and clear the lock.";
+            report.manual_recovery_paths.push_back("Recovery lock: " + store_.paths().recovery_lock_file);
+        } else {
+            writes_blocked_reason_ = jl.error + "; failed writing recovery lock (" + marker_err +
+                                     "), keeping journal in place at " + store_.paths().journal_file;
+            report.summary = "Corrupt or unreadable active journal kept in place at " + store_.paths().journal_file +
+                             " because recovery lock could not be written (" + marker_err +
+                             "). Follow docs/RECOVERY.md before removing journal.json.";
+        }
+        report.manual_recovery_paths.push_back("Preserved journal: " + preserved_path);
+        report.manual_recovery_paths.push_back("Backups: " + store_.paths().backups_dir);
+        report.manual_recovery_paths.push_back("Staging: " + store_.paths().staging_dir);
+        report.manual_recovery_paths.push_back(
+            "Resolution: Follow docs/RECOVERY.md to verify target NRO, then remove recovery_required.json and journal.json");
         return report;
     }
 
@@ -289,8 +336,10 @@ PreflightResult UpdaterEngine::preflight_update(const EvaluatedApp& app) const {
         res.error = "Writes blocked pending manual recovery: " + writes_blocked_reason_;
         return res;
     }
-    if (store_.has_active_journal()) {
-        res.error = "An unfinished transaction journal exists; restart recovery before updating";
+    if (store_.has_unresolved_recovery()) {
+        res.error = "Unresolved recovery state exists (" +
+                    (store_.has_recovery_lock() ? store_.paths().recovery_lock_file : store_.paths().journal_file) +
+                    "); resolve recovery per docs/RECOVERY.md before updating";
         return res;
     }
     if (app.eligibility != EligibilityStatus::ReadyToInstall ||
@@ -383,12 +432,15 @@ TransactionOutcome UpdaterEngine::execute_update(const EvaluatedApp& app,
         out.message = "Writes blocked: " + writes_blocked_reason_;
         return out;
     }
-    if (store_.has_active_journal()) {
+    if (store_.has_unresolved_recovery()) {
+        std::string rec_path = store_.has_recovery_lock()
+            ? store_.paths().recovery_lock_file
+            : store_.paths().journal_file;
         writes_blocked_ = true;
-        writes_blocked_reason_ = "Active recovery journal present at " + store_.paths().journal_file +
-                                 "; resolve startup recovery before updating";
+        writes_blocked_reason_ = "Unresolved recovery state present at " + rec_path +
+                                 "; resolve recovery per docs/RECOVERY.md before updating";
         out.writes_blocked = true;
-        out.manual_recovery_paths = {"Journal: " + store_.paths().journal_file};
+        out.manual_recovery_paths = {"Recovery: " + rec_path};
         out.message = format_blocked_message(writes_blocked_reason_, out.manual_recovery_paths);
         return out;
     }
@@ -928,8 +980,10 @@ PreflightResult UpdaterEngine::preflight_restore(const BackupRecord& backup) con
         res.error = "Writes blocked pending manual recovery: " + writes_blocked_reason_;
         return res;
     }
-    if (store_.has_active_journal()) {
-        res.error = "Unfinished journal present; recover before restoring";
+    if (store_.has_unresolved_recovery()) {
+        res.error = "Unresolved recovery state exists (" +
+                    (store_.has_recovery_lock() ? store_.paths().recovery_lock_file : store_.paths().journal_file) +
+                    "); resolve recovery per docs/RECOVERY.md before restoring";
         return res;
     }
     if (backup.original_target_path.empty() || !Sha256::is_valid_hex_digest(backup.sha256)) {
@@ -1014,12 +1068,15 @@ TransactionOutcome UpdaterEngine::execute_restore(const BackupRecord& backup,
         out.message = "Writes blocked: " + writes_blocked_reason_;
         return out;
     }
-    if (store_.has_active_journal()) {
+    if (store_.has_unresolved_recovery()) {
+        std::string rec_path = store_.has_recovery_lock()
+            ? store_.paths().recovery_lock_file
+            : store_.paths().journal_file;
         writes_blocked_ = true;
-        writes_blocked_reason_ = "Active recovery journal present at " + store_.paths().journal_file +
-                                 "; resolve startup recovery before restoring";
+        writes_blocked_reason_ = "Unresolved recovery state present at " + rec_path +
+                                 "; resolve recovery per docs/RECOVERY.md before restoring";
         out.writes_blocked = true;
-        out.manual_recovery_paths = {"Journal: " + store_.paths().journal_file};
+        out.manual_recovery_paths = {"Recovery: " + rec_path};
         out.message = format_blocked_message(writes_blocked_reason_, out.manual_recovery_paths);
         return out;
     }
@@ -1395,7 +1452,7 @@ std::vector<BackupRecord> UpdaterEngine::list_verified_backups() {
 
 void UpdaterEngine::prune_old_backups_safe(const std::string& app_id,
                                            const std::string& protected_backup_path) {
-    if (writes_blocked_ || store_.has_active_journal()) {
+    if (writes_blocked_ || store_.has_unresolved_recovery()) {
         return;
     }
     const int keep_limit = std::max(1, config_.max_backups_per_app);

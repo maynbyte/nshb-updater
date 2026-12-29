@@ -74,7 +74,10 @@ std::string ConsoleRenderer::format_frame(const AppController& controller) {
         out << " Notice: " << controller.status_banner() << "\n";
     }
     if (controller.writes_blocked()) {
-        out << " [!] WRITES BLOCKED - MANUAL RECOVERY REQUIRED\n";
+        out << " [!] WRITES BLOCKED - MANUAL RECOVERY REQUIRED (see docs/RECOVERY.md)\n";
+        for (const auto& p : controller.recovery_report().manual_recovery_paths) {
+            out << "     " << p << "\n";
+        }
     }
     out << "------------------------------------------------------------------------------\n";
 

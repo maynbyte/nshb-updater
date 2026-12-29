@@ -32,6 +32,17 @@ JsonValue transaction_to_json(const TransactionRecord& t) {
     return obj;
 }
 
+bool is_valid_transaction_phase_str(const std::string& s) {
+    return s == "none" || s == "preflight" || s == "downloading" || s == "verifying" ||
+           s == "backing_up" || s == "backed_up" || s == "moving_old" || s == "old_moved" ||
+           s == "new_installed" || s == "committed" || s == "failed" || s == "canceled" ||
+           s == "needs_manual_recovery";
+}
+
+bool is_valid_transaction_kind_str(const std::string& s) {
+    return s == "update" || s == "restore";
+}
+
 bool json_to_transaction(const JsonValue& obj, TransactionRecord& out) {
     if (!obj.is_object()) return false;
     const auto* sv = obj.get("schema_version");
@@ -41,10 +52,21 @@ bool json_to_transaction(const JsonValue& obj, TransactionRecord& out) {
     if (!txid || !txid->is_string() || txid->as_string().empty()) return false;
     if (!target || !target->is_string() || target->as_string().empty()) return false;
 
+    std::string kind_str = "update";
+    if (const auto* k = obj.get("kind")) {
+        if (!k->is_string() || !is_valid_transaction_kind_str(k->as_string())) return false;
+        kind_str = k->as_string();
+    }
+
+    const auto* phase_val = obj.get("phase");
+    if (!phase_val || !phase_val->is_string() || !is_valid_transaction_phase_str(phase_val->as_string())) {
+        return false;
+    }
+
     out = TransactionRecord{};
     out.schema_version = static_cast<int>(sv->as_int());
     out.transaction_id = txid->as_string();
-    out.kind = parse_transaction_kind(obj.get("kind") ? obj.get("kind")->as_string_or("update") : "update");
+    out.kind = parse_transaction_kind(kind_str);
     out.app_id = obj.get("app_id") ? obj.get("app_id")->as_string_or("") : "";
     out.variant = obj.get("variant") ? obj.get("variant")->as_string_or("") : "";
     out.target_path = target->as_string();
@@ -57,7 +79,7 @@ bool json_to_transaction(const JsonValue& obj, TransactionRecord& out) {
     out.staged_path = obj.get("staged_path") ? obj.get("staged_path")->as_string_or("") : "";
     out.recovery_old_path = obj.get("recovery_old_path") ? obj.get("recovery_old_path")->as_string_or("") : "";
     out.backup_path = obj.get("backup_path") ? obj.get("backup_path")->as_string_or("") : "";
-    out.phase = parse_transaction_phase(obj.get("phase") ? obj.get("phase")->as_string_or("none") : "none");
+    out.phase = parse_transaction_phase(phase_val->as_string());
     out.outcome = obj.get("outcome") ? obj.get("outcome")->as_string_or("") : "";
     out.error_detail = obj.get("error_detail") ? obj.get("error_detail")->as_string_or("") : "";
     out.started_at_epoch = obj.get("started_at_epoch") ? obj.get("started_at_epoch")->as_int(0) : 0;
@@ -74,6 +96,7 @@ StatePaths StatePaths::from_data_root(const std::string& data_root) {
     p.cache_file = path_join(p.root_dir, "cache.json");
     p.history_file = path_join(p.root_dir, "history.json");
     p.journal_file = path_join(p.root_dir, "journal.json");
+    p.recovery_lock_file = path_join(p.root_dir, "recovery_required.json");
     p.backups_dir = path_join(p.root_dir, "backups");
     p.backups_index = path_join(p.backups_dir, "index.json");
     p.staging_dir = path_join(p.root_dir, "staging");
@@ -323,6 +346,14 @@ bool StateStore::has_active_journal() const {
     return fs_.exists(paths_.journal_file);
 }
 
+bool StateStore::has_recovery_lock() const {
+    return fs_.exists(paths_.recovery_lock_file);
+}
+
+bool StateStore::has_unresolved_recovery() const {
+    return has_active_journal() || has_recovery_lock();
+}
+
 StateStore::JournalLoadResult StateStore::load_journal() {
     JournalLoadResult res;
     if (!fs_.exists(paths_.journal_file)) {
@@ -334,14 +365,19 @@ StateStore::JournalLoadResult StateStore::load_journal() {
     auto st = fs_.read_all(paths_.journal_file, raw);
     if (!st.ok) {
         res.error = "Unable to read active journal.json: " + st.error;
-        res.preserved_corrupt_path = preserve_corrupt_file(paths_.journal_file, "journal");
+        res.preserved_corrupt_path = paths_.journal_file;
         return res;
     }
 
     auto parsed = parse_json(raw);
-    if (!parsed.ok || !json_to_transaction(parsed.value, res.record)) {
-        res.error = "Corrupt or incompatible journal.json";
-        res.preserved_corrupt_path = preserve_corrupt_file(paths_.journal_file, "journal");
+    if (!parsed.ok) {
+        res.error = "Invalid or truncated JSON in journal.json: " + parsed.error;
+        res.preserved_corrupt_path = paths_.journal_file;
+        return res;
+    }
+    if (!json_to_transaction(parsed.value, res.record)) {
+        res.error = "Incompatible or incomplete journal.json record";
+        res.preserved_corrupt_path = paths_.journal_file;
         return res;
     }
 
@@ -358,6 +394,114 @@ platform::FsStatus StateStore::write_journal(const TransactionRecord& record) {
 platform::FsStatus StateStore::clear_journal() {
     if (!fs_.exists(paths_.journal_file)) return platform::FsStatus::success();
     return fs_.remove_file(paths_.journal_file);
+}
+
+StateStore::RecoveryLockLoadResult StateStore::load_recovery_lock() const {
+    RecoveryLockLoadResult res;
+    if (!fs_.exists(paths_.recovery_lock_file)) {
+        return res;
+    }
+    res.exists = true;
+
+    std::string raw;
+    auto st = fs_.read_all(paths_.recovery_lock_file, raw);
+    if (!st.ok) {
+        res.error = "Unable to read recovery_required.json: " + st.error;
+        return res;
+    }
+
+    auto parsed = parse_json(raw);
+    if (!parsed.ok || !parsed.value.is_object()) {
+        res.error = "Recovery lock file recovery_required.json is unreadable or corrupt";
+        return res;
+    }
+    const auto& obj = parsed.value;
+    const auto* sv = obj.get("schema_version");
+    if (!sv || !sv->is_int() || sv->as_int() != kCurrentSchemaVersion) {
+        res.error = "Incompatible recovery_required.json schema version";
+        return res;
+    }
+
+    res.record.schema_version = static_cast<int>(sv->as_int());
+    res.record.created_at_epoch = obj.get("created_at_epoch") ? obj.get("created_at_epoch")->as_int(0) : 0;
+    res.record.reason = obj.get("reason") ? obj.get("reason")->as_string_or("") : "";
+    res.record.original_journal_path = obj.get("original_journal_path")
+        ? obj.get("original_journal_path")->as_string_or(paths_.journal_file)
+        : paths_.journal_file;
+    res.record.preserved_journal_path = obj.get("preserved_journal_path")
+        ? obj.get("preserved_journal_path")->as_string_or("")
+        : "";
+    res.record.resolution_procedure = obj.get("resolution_procedure")
+        ? obj.get("resolution_procedure")->as_string_or("")
+        : "";
+    res.valid = true;
+    return res;
+}
+
+platform::FsStatus StateStore::write_recovery_lock(const RecoveryLockRecord& record) {
+    auto dir_st = ensure_directories();
+    if (!dir_st.ok) return dir_st;
+
+    JsonValue obj = JsonValue::make_object();
+    obj.set("schema_version", record.schema_version);
+    obj.set("created_at_epoch", record.created_at_epoch);
+    obj.set("reason", record.reason);
+    obj.set("original_journal_path", record.original_journal_path);
+    obj.set("preserved_journal_path", record.preserved_journal_path);
+    obj.set("resolution_procedure", record.resolution_procedure);
+    return fs_.write_file_atomic_sync(paths_.recovery_lock_file, obj.dump(2) + "\n");
+}
+
+bool StateStore::quarantine_corrupt_journal(const std::string& reason,
+                                            std::string& preserved_path_out,
+                                            std::string& marker_error_out) {
+    preserved_path_out = paths_.journal_file;
+    marker_error_out.clear();
+
+    // First attempt to make an independent copy under corrupt/ without moving journal.json yet.
+    std::string copied_corrupt_path;
+    if (fs_.exists(paths_.journal_file)) {
+        std::string raw_probe;
+        if (fs_.read_all(paths_.journal_file, raw_probe).ok && fs_.create_directories(paths_.corrupt_dir).ok) {
+            std::string base = path_join(paths_.corrupt_dir,
+                                         "journal_" + std::to_string(clock_.now_epoch_seconds()));
+            std::string candidate = base + ".json.corrupt";
+            int suffix = 1;
+            while (fs_.exists(candidate) && suffix < 1000) {
+                candidate = base + "_" + std::to_string(suffix++) + ".json.corrupt";
+            }
+            if (fs_.copy_file_sync(paths_.journal_file, candidate).ok) {
+                copied_corrupt_path = candidate;
+            }
+        }
+    }
+
+    RecoveryLockRecord lock;
+    lock.schema_version = kCurrentSchemaVersion;
+    lock.created_at_epoch = clock_.now_epoch_seconds();
+    lock.reason = reason;
+    lock.original_journal_path = paths_.journal_file;
+    lock.preserved_journal_path = copied_corrupt_path.empty() ? paths_.journal_file : copied_corrupt_path;
+    lock.resolution_procedure =
+        "Follow docs/RECOVERY.md: verify the target NRO SHA-256 against backups/index.json and the preserved journal, "
+        "restore manually if needed, then remove recovery_required.json (and journal.json if present).";
+
+    // Durably persist the unresolved recovery lock BEFORE removing journal.json.
+    auto lock_st = write_recovery_lock(lock);
+    if (!lock_st.ok) {
+        marker_error_out = lock_st.error;
+        // Marker could not be persisted: keep original journal.json intact in place so future launches stay blocked!
+        preserved_path_out = paths_.journal_file;
+        return false;
+    }
+
+    preserved_path_out = lock.preserved_journal_path;
+
+    // Only remove original journal.json if both the durable lock AND the independent corrupt copy succeeded.
+    if (!copied_corrupt_path.empty() && fs_.exists(copied_corrupt_path)) {
+        (void)fs_.remove_file(paths_.journal_file);
+    }
+    return true;
 }
 
 std::vector<BackupRecord> StateStore::load_backups(std::vector<std::string>* warnings) {

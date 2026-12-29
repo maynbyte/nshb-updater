@@ -621,9 +621,10 @@ void SdlRenderer::render_grid_screen(const AppController& controller) {
     int top_y = 66;
     if (controller.writes_blocked()) {
         draw_rounded_rect(hx, top_y, kMainW - 56, 36, 10, kErr);
-        draw_text(hx + 14, top_y + 9, FontSize::Small, kText,
-                  "WRITES BLOCKED: Manual recovery required (inspect History / config/nshb-updater/journal.json)",
-                  kMainW - 84);
+        std::string rec_msg = !controller.recovery_report().summary.empty()
+            ? ("WRITES BLOCKED: " + controller.recovery_report().summary)
+            : "WRITES BLOCKED: Manual recovery required (inspect config/nshb-updater/recovery_required.json & docs/RECOVERY.md)";
+        draw_text(hx + 14, top_y + 9, FontSize::Small, kText, rec_msg, kMainW - 84);
         top_y += 46;
     } else if (!controller.status_banner().empty()) {
         draw_rounded_rect(hx, top_y, kMainW - 56, 34, 10, {22, 30, 44, 255});
